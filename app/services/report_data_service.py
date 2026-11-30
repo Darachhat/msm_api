@@ -6,9 +6,14 @@ from uuid     import UUID
 from sqlalchemy     import and_, or_
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.constants         import utc_now_naive
+from app.core.constants         import (
+    phnom_penh_cutoff_utc_bounds
+    , utc_now_naive
+    , utc_to_phnom_penh_report_date
+)
 from app.core.enum              import STATUS_CODE_ENUM
-from app.models.base_data_model import MEDICINE_MODEL
+from app.models.base_data_model import MEDICINE_MODEL, REPORT_TYPE_MODEL
+from app.services.medicine_tab_util import apply_tabs
 from app.models.data_model      import (
     PATIENT_DISPENSING_ITEM_MODEL
     , PATIENT_DISPENSING_MODEL
@@ -34,30 +39,7 @@ _WRITEOFF_TYPES = frozenset({"EXPIRED", "DAMAGED", "ADJUSTMENT"})
 
 
 def _apply_med_tabs(query, tabs: Optional[str]):
-    if not tabs:
-        return query
-    tab_list   = [t.strip().upper() for t in tabs.split(",") if t.strip()]
-    conditions = []
-    for tab in tab_list:
-        if tab == "NARCOTIC":
-            conditions.append(MEDICINE_MODEL.is_narcotic.is_(True))
-        elif tab in ("TABLET", "PILL"):
-            conditions.append(
-                and_(
-                    MEDICINE_MODEL.category_code == "TABLET"
-                    , MEDICINE_MODEL.is_narcotic.is_(False)
-                )
-            )
-        elif tab == "INJECTION":
-            conditions.append(
-                and_(
-                    MEDICINE_MODEL.category_code == "INJECTION"
-                    , MEDICINE_MODEL.is_narcotic.is_(False)
-                )
-            )
-    if conditions:
-        query = query.filter(or_(*conditions))
-    return query
+    return apply_tabs(query, tabs)
 
 
 def _med_ref(med: MEDICINE_MODEL) -> ReportMedicineRef:
@@ -79,8 +61,22 @@ class ReportDataService:
     """Computes structured JSON reports consumed by msm_front report views."""
 
     @staticmethod
+    def _day_start_time(session: Session, report_code: str) -> str:
+        row = (
+            session.query(REPORT_TYPE_MODEL.day_start_time)
+            .filter(
+                REPORT_TYPE_MODEL.code == report_code
+                , REPORT_TYPE_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , REPORT_TYPE_MODEL.deleted_datetime.is_(None)
+            )
+            .first()
+        )
+        return row[0] if row and row[0] else "00:00"
+
+    @classmethod
     def stock_summary(
-        session           : Session
+        cls
+        , session         : Session
         , start_date      : date
         , end_date        : date
         , tabs            : Optional[str] = None
@@ -106,10 +102,14 @@ class ReportDataService:
                 , rows     = []
             )
 
-        # Fetch all movements up to end_date for these medicines
+        report_code = "WEEKLY_USAGE_REQUEST" if (end_date - start_date).days > 0 else "DAILY_STOCK"
+        day_start   = cls._day_start_time(session, report_code)
+        start_utc, end_utc_excl = phnom_penh_cutoff_utc_bounds(start_date, end_date, day_start)
+
+        # Fetch all movements up to end_utc_excl for these medicines
         mv_q = session.query(STOCK_MOVEMENT_MODEL).filter(
             STOCK_MOVEMENT_MODEL.medicine_id.in_(med_ids)
-            , STOCK_MOVEMENT_MODEL.movement_date <= end_date
+            , STOCK_MOVEMENT_MODEL.movement_date < end_utc_excl
             , STOCK_MOVEMENT_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
             , STOCK_MOVEMENT_MODEL.deleted_datetime.is_(None)
         )
@@ -124,14 +124,14 @@ class ReportDataService:
         for mv in mv_q.all():
             qty = mv.quantity or Decimal("0")
             mid = mv.medicine_id
-            if mv.movement_date < start_date:
+            if mv.movement_date < start_utc:
                 delta = qty if mv.movement_type == "IN" else -qty
                 opening_map[mid] = opening_map.get(mid, Decimal("0")) + delta
             else:
                 if mv.movement_type == "IN":
                     received_map[mid] = received_map.get(mid, Decimal("0")) + qty
                 elif mv.movement_type == "USAGE":
-                    d_str = mv.movement_date.isoformat()
+                    d_str = utc_to_phnom_penh_report_date(mv.movement_date, day_start).isoformat()
                     m_day = daily_map.setdefault(mid, {})
                     m_day[d_str] = m_day.get(d_str, Decimal("0")) + qty
                 elif mv.movement_type in _WRITEOFF_TYPES:
@@ -232,15 +232,18 @@ class ReportDataService:
         return saved
 
 
-    @staticmethod
+    @classmethod
     def daily_sheet(
-        session           : Session
+        cls
+        , session         : Session
         , start_date      : date
         , end_date        : date
         , tabs            : Optional[str] = None
         , all_columns     : bool          = False
         , department_code : Optional[str] = None
     ) -> DailySheetReportResponse:
+        day_start = cls._day_start_time(session, "DAILY_USAGE")
+        start_utc, end_utc_excl = phnom_penh_cutoff_utc_bounds(start_date, end_date, day_start)
         med_q = (
             session.query(MEDICINE_MODEL)
             .options(joinedload(MEDICINE_MODEL.form))
@@ -264,8 +267,8 @@ class ReportDataService:
                 , joinedload(PATIENT_DISPENSING_ITEM_MODEL.medicine).joinedload(MEDICINE_MODEL.form)
             )
             .filter(
-                PATIENT_DISPENSING_MODEL.dispense_date >= start_date
-                , PATIENT_DISPENSING_MODEL.dispense_date <= end_date
+                PATIENT_DISPENSING_MODEL.dispense_date >= start_utc
+                , PATIENT_DISPENSING_MODEL.dispense_date < end_utc_excl
                 , PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
                 , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
                 , PATIENT_DISPENSING_ITEM_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
@@ -339,14 +342,16 @@ class ReportDataService:
         )
 
 
-    @staticmethod
+    @classmethod
     def narcotic_lines(
-        session           : Session
+        cls
+        , session         : Session
         , start_date      : date
         , end_date        : date
         , medicine_id     : Optional[UUID] = None
         , department_code : Optional[str]  = None
     ) -> List[DispensingLineResponse]:
+        day_start = cls._day_start_time(session, "NARCOTIC_USAGE")
         rows, _ = DispensingService.list_items(
             session           = session
             , start_date      = start_date
@@ -356,19 +361,23 @@ class ReportDataService:
             , department_code = department_code
             , limit           = 1000
             , offset          = 0
+            , day_start_time  = day_start
         )
         return rows
 
 
-    @staticmethod
+    @classmethod
     def medicine_usage(
-        session           : Session
+        cls
+        , session         : Session
         , start_date      : date
         , end_date        : date
         , tabs            : Optional[str]  = None
         , medicine_id     : Optional[UUID] = None
         , department_code : Optional[str]  = None
     ) -> MedicineUsageReportResponse:
+        day_start = cls._day_start_time(session, "MEDICINE_USAGE")
+        start_utc, end_utc_excl = phnom_penh_cutoff_utc_bounds(start_date, end_date, day_start)
         item_q = (
             session.query(PATIENT_DISPENSING_ITEM_MODEL)
             .join(
@@ -384,8 +393,8 @@ class ReportDataService:
                 , joinedload(PATIENT_DISPENSING_ITEM_MODEL.medicine).joinedload(MEDICINE_MODEL.form)
             )
             .filter(
-                PATIENT_DISPENSING_MODEL.dispense_date >= start_date
-                , PATIENT_DISPENSING_MODEL.dispense_date <= end_date
+                PATIENT_DISPENSING_MODEL.dispense_date >= start_utc
+                , PATIENT_DISPENSING_MODEL.dispense_date < end_utc_excl
                 , PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
                 , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
                 , PATIENT_DISPENSING_ITEM_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value

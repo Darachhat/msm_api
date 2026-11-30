@@ -17,7 +17,7 @@ class DispensingItemInput(BaseModel):
 
 class DispensingCreate(BaseModel):
     patient_id        : Optional[UUID]            = None
-    dispense_date     : date
+    dispense_date     : datetime
     department_code   : str                       = "SURGICAL_ICU"
     category_code     : str                       = "TABLET"
     patient_no        : Optional[int]             = None
@@ -40,7 +40,7 @@ class DispensingVisitCreate(BaseModel):
     """Frontend atomic dispensing visit payload with FEFO batch deduction."""
 
     patient_id      : UUID
-    dispense_date   : Optional[date]            = None
+    dispense_date   : Optional[datetime]        = None
     department_code : str                       = "SURGICAL_ICU"
     payment_code    : str                       = Field(..., min_length = 1, max_length = 20)
     shift_code      : Optional[str]             = Field(None, max_length = 20)
@@ -50,7 +50,7 @@ class DispensingVisitCreate(BaseModel):
 
 
 class DispensingUpdate(BaseModel):
-    dispense_date    : Optional[date]                      = None
+    dispense_date    : Optional[datetime]                  = None
     patient_no       : Optional[int]                       = None
     patient_name     : Optional[str]                       = None
     age              : Optional[str]                       = None
@@ -97,12 +97,14 @@ class DispensingLineResponse(BaseModel):
     age              : Optional[str]  = None
     diagnostic       : Optional[str]  = None
     address_province : Optional[str]  = None
-    dispense_date    : date
+    dispense_date    : datetime
     quantity         : Decimal
     shift_code       : Optional[str]  = None
     payment_code     : Optional[str]  = None
     doctor_name      : Optional[str]  = None
     note             : Optional[str]  = None
+    is_auto_assigned : bool           = False
+    auto_confirmed   : bool           = False
     created_by       : Optional[str]  = None
     created_by_name  : Optional[str]  = None
     created_datetime : datetime
@@ -110,10 +112,22 @@ class DispensingLineResponse(BaseModel):
     model_config = ConfigDict(from_attributes = True)
 
 
+class ShiftResponse(BaseModel):
+    id           : UUID
+    code         : str
+    name         : str
+    name_kh      : str
+    start_time   : Optional[str] = None
+    end_time     : Optional[str] = None
+    record_order : int           = 0
+
+    model_config = ConfigDict(from_attributes = True)
+
+
 class DispensingResponse(BaseModel):
     id               : UUID
     patient_id       : Optional[UUID] = None
-    dispense_date    : date
+    dispense_date    : datetime
     department_code  : str
     category_code    : str
     patient_no       : Optional[int]  = None
@@ -133,3 +147,14 @@ class DispensingResponse(BaseModel):
     items            : List[DispensingItemResponse] = []
 
     model_config = ConfigDict(from_attributes = True)
+
+
+class DispensingItemUpdate(BaseModel):
+    quantity : Decimal       = Field(..., gt = 0, le = 999999)
+    note     : Optional[str] = None
+
+
+class AutoAssignConfirmRequest(BaseModel):
+    dispensing_ids : Optional[List[UUID]] = None
+    confirm_all    : bool                 = False
+    target_date    : Optional[date]       = None

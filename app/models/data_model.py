@@ -3,6 +3,7 @@ from decimal  import Decimal
 from typing   import List, Optional
 import uuid
 
+from app.core.constants import utc_now_naive
 from sqlalchemy                     import (
     BigInteger
     , Boolean
@@ -94,9 +95,14 @@ class PATIENT_MODEL(Base):
     age          : Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     diagnostic   : Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     pob_province : Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    date_in      : Mapped[date]          = mapped_column(Date, nullable=False, default=date.today)
-    date_out     : Mapped[Optional[date]] = mapped_column(Date, nullable=True)
-    note         : Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    date_in             : Mapped[datetime]           = mapped_column(DateTime, nullable=False, default=utc_now_naive)
+    date_out            : Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    discharge_type_code : Mapped[Optional[str]]      = mapped_column(
+        String(50)
+        , ForeignKey("base_data.discharge_type.code")
+        , nullable = True
+    )
+    note                : Mapped[Optional[str]]      = mapped_column(Text, nullable=True)
 
 
 class PATIENT_DISPENSING_MODEL(Base):
@@ -107,7 +113,7 @@ class PATIENT_DISPENSING_MODEL(Base):
 
     id               : Mapped[uuid.UUID]                         = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     patient_id       : Mapped[Optional[uuid.UUID]]               = mapped_column(UUID(as_uuid=True), ForeignKey("data.patient.id", ondelete="SET NULL"), nullable=True)
-    dispense_date    : Mapped[date]                              = mapped_column(Date, nullable=False, index=True)
+    dispense_date    : Mapped[datetime]                          = mapped_column(DateTime, nullable=False, default=utc_now_naive, index=True)
     department_code  : Mapped[str]                               = mapped_column(String(50), ForeignKey("base_data.department.code"), nullable=False)
     category_code    : Mapped[str]                               = mapped_column(String(50), ForeignKey("base_data.medicine_category.code"), nullable=False)
     patient_no       : Mapped[Optional[int]]                     = mapped_column(Integer, nullable=True)
@@ -116,12 +122,15 @@ class PATIENT_DISPENSING_MODEL(Base):
     sex              : Mapped[Optional[str]]                     = mapped_column(String(20), nullable=True)
     diagnostic       : Mapped[Optional[str]]                     = mapped_column(Text, nullable=True)
     address_province : Mapped[Optional[str]]                     = mapped_column(String(255), nullable=True)
-    shift_code       : Mapped[Optional[str]]                     = mapped_column(String(20), nullable=True)
+    shift_code       : Mapped[Optional[str]]                     = mapped_column(String(20), ForeignKey("base_data.shift.code"), nullable=True)
     payment_code     : Mapped[Optional[str]]                     = mapped_column(String(20), nullable=True)
     doctor_name      : Mapped[Optional[str]]                     = mapped_column(String(255), nullable=True)
     duty_chief_name  : Mapped[Optional[str]]                     = mapped_column(String(255), nullable=True)
     prepared_by_name : Mapped[Optional[str]]                     = mapped_column(String(255), nullable=True)
     note             : Mapped[Optional[str]]                     = mapped_column(Text, nullable=True)
+    is_auto_assigned     : Mapped[bool]                          = mapped_column(Boolean, nullable=False, default=False)
+    auto_confirmed       : Mapped[bool]                          = mapped_column(Boolean, nullable=False, default=False)
+    source_dispensing_id : Mapped[Optional[uuid.UUID]]           = mapped_column(UUID(as_uuid=True), nullable=True)
     items            : Mapped[List["PATIENT_DISPENSING_ITEM_MODEL"]] = relationship(
         "PATIENT_DISPENSING_ITEM_MODEL"
         , back_populates = "dispensing"
@@ -230,7 +239,7 @@ class STOCK_MOVEMENT_MODEL(Base):
         , nullable = True
     )
     movement_type      : Mapped[str]                 = mapped_column(String(20), nullable=False)  # IN | USAGE | EXPIRED | DAMAGED | ADJUSTMENT
-    movement_date      : Mapped[date]                = mapped_column(Date, nullable=False, default=date.today, index=True)
+    movement_date      : Mapped[datetime]            = mapped_column(DateTime, nullable=False, default=utc_now_naive, index=True)
     quantity           : Mapped[Decimal]             = mapped_column(Numeric(12, 2), nullable=False, default=0)
     note               : Mapped[Optional[str]]       = mapped_column(Text, nullable=True)
 
@@ -328,3 +337,22 @@ class REPORT_EXPORT_MODEL(Base):
         "FILE_OBJECT_MODEL"
         , foreign_keys = [file_object_id]
     )
+
+
+class NOTIFICATION_MODEL(Base):
+    """data.notification — In-app activity notifications (ADD, UPDATE, DELETE, AUTO_ASSIGN)."""
+
+    __tablename__  = "notification"
+    __table_args__ = {"schema": "data"}
+
+    id               : Mapped[uuid.UUID]           = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    action           : Mapped[str]                 = mapped_column(String(30), nullable=False)
+    entity_type      : Mapped[str]                 = mapped_column(String(50), nullable=False)
+    entity_id        : Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
+    title            : Mapped[str]                 = mapped_column(String(255), nullable=False)
+    title_kh         : Mapped[str]                 = mapped_column(String(255), nullable=False)
+    message          : Mapped[Optional[str]]       = mapped_column(Text, nullable=True)
+    message_kh       : Mapped[Optional[str]]       = mapped_column(Text, nullable=True)
+    actor_username   : Mapped[Optional[str]]       = mapped_column(String(100), nullable=True)
+    is_read          : Mapped[bool]                = mapped_column(Boolean, nullable=False, default=False)
+    created_datetime : Mapped[datetime]            = mapped_column(DateTime, nullable=False, default=utc_now_naive)

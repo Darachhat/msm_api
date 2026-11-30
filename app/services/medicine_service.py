@@ -28,6 +28,7 @@ from app.schemas.medicine_schema import (
     , MedicineStockSummary
     , MedicineUpdate
 )
+from app.services.medicine_tab_util import apply_tabs
 
 
 def _generate_medicine_code(name: str) -> str:
@@ -36,31 +37,8 @@ def _generate_medicine_code(name: str) -> str:
 
 
 def _apply_tabs_filter(query, tabs: Optional[str]):
-    """Filter MEDICINE_MODEL query by comma-separated tabs (TABLET, INJECTION, NARCOTIC)."""
-    if not tabs:
-        return query
-    tab_list   = [t.strip().upper() for t in tabs.split(",") if t.strip()]
-    conditions = []
-    for tab in tab_list:
-        if tab == "NARCOTIC":
-            conditions.append(MEDICINE_MODEL.is_narcotic.is_(True))
-        elif tab in ("TABLET", "PILL"):
-            conditions.append(
-                and_(
-                    MEDICINE_MODEL.category_code == "TABLET"
-                    , MEDICINE_MODEL.is_narcotic.is_(False)
-                )
-            )
-        elif tab == "INJECTION":
-            conditions.append(
-                and_(
-                    MEDICINE_MODEL.category_code == "INJECTION"
-                    , MEDICINE_MODEL.is_narcotic.is_(False)
-                )
-            )
-    if conditions:
-        query = query.filter(or_(*conditions))
-    return query
+    """Filter MEDICINE_MODEL query by comma-separated tabs (medicine category codes)."""
+    return apply_tabs(query, tabs)
 
 
 class MedicineService:
@@ -248,6 +226,42 @@ class MedicineService:
         return med
 
 
+    @staticmethod
+    def _require_category(session: Session, code: str) -> MEDICINE_CATEGORY_MODEL:
+        row = (
+            session.query(MEDICINE_CATEGORY_MODEL)
+            .filter(
+                MEDICINE_CATEGORY_MODEL.code == code
+                , MEDICINE_CATEGORY_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+            )
+            .first()
+        )
+        if not row:
+            raise HTTPException(
+                status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                , detail    = "Medicine type not found or inactive."
+            )
+        return row
+
+
+    @staticmethod
+    def _require_form(session: Session, code: str) -> MEDICINE_FORM_MODEL:
+        row = (
+            session.query(MEDICINE_FORM_MODEL)
+            .filter(
+                MEDICINE_FORM_MODEL.code == code
+                , MEDICINE_FORM_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+            )
+            .first()
+        )
+        if not row:
+            raise HTTPException(
+                status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                , detail    = "Medicine form not found or inactive."
+            )
+        return row
+
+
     @classmethod
     def create_medicine(cls, session: Session, payload: MedicineCreate, username: str) -> MedicineResponse:
         code = (payload.code or "").strip() or _generate_medicine_code(payload.name)
@@ -265,6 +279,9 @@ class MedicineService:
 
         data         = payload.model_dump()
         data["code"] = code
+        category     = cls._require_category(session, payload.category_code)
+        cls._require_form(session, payload.form_code)
+        data["is_narcotic"] = bool(category.is_narcotic)
         med          = MEDICINE_MODEL(
             **data
             , created_by = username
@@ -290,8 +307,16 @@ class MedicineService:
         , payload     : MedicineUpdate
         , username    : str
     ) -> MedicineResponse:
-        med = cls.get_medicine(session, medicine_id)
-        for field, value in payload.model_dump(exclude_unset = True).items():
+        med  = cls.get_medicine(session, medicine_id)
+        data = payload.model_dump(exclude_unset = True)
+        if data.get("category_code"):
+            category            = cls._require_category(session, data["category_code"])
+            data["is_narcotic"] = bool(category.is_narcotic)
+        else:
+            data.pop("is_narcotic", None)  # narcotic follows the medicine type
+        if data.get("form_code"):
+            cls._require_form(session, data["form_code"])
+        for field, value in data.items():
             setattr(med, field, value)
         med.updated_by       = username
         med.updated_datetime = utc_now_naive()

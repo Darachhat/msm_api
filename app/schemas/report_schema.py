@@ -104,7 +104,7 @@ class DailySheetRow(BaseModel):
     age          : Optional[str]      = None
     diagnostic   : Optional[str]      = None
     province     : Optional[str]      = None
-    date_in      : Optional[date]     = None
+    date_in      : Optional[datetime] = None
     quantities   : Dict[str, Decimal] = {}
     first_at     : Optional[datetime] = None
 

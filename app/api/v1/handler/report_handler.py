@@ -5,9 +5,10 @@ from uuid     import UUID
 from fastapi        import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps.auth_deps            import require_permission, require_resource_permission
+from app.api.deps.auth_deps            import get_auth_context, require_permission, require_resource_permission
 from app.core.db                       import getSession
 from app.core.enum                     import PERMISSION_ACTION_ENUM, SERVICE_MODULE_ENUM
+from app.middleware.types              import AuthContext
 from app.models.data_model             import USER_MODEL
 from app.schemas.base_schema           import IResponseBase
 from app.schemas.dispensing_schema     import DispensingLineResponse
@@ -19,11 +20,26 @@ from app.schemas.report_schema         import (
     , ReportRequestsUpsert
     , StockSummaryReportResponse
 )
+from app.schemas.setting_schema        import ReportTypeResponse
 from app.services.excel_report_service import ExcelReportService
 from app.services.permission_service   import PermissionService
 from app.services.report_data_service  import ReportDataService
+from app.services.setting_service      import SettingService
 
 router = APIRouter()
+
+
+@router.get(
+    "/types"
+    , response_model = IResponseBase[List[ReportTypeResponse]]
+    , summary        = "List active report types and their print/excel visibility flags"
+)
+def list_report_types_public(
+    session       : Session     = Depends(getSession)
+    , _auth       : AuthContext = Depends(get_auth_context)
+):
+    rows = SettingService.list_report_types(session)
+    return IResponseBase(data = [ReportTypeResponse.model_validate(r) for r in rows])
 
 
 # --- JSON Report Data Endpoints (consumed by msm_front report screens) ---

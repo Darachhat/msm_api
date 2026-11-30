@@ -1,27 +1,42 @@
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from decimal  import Decimal
 from typing   import Dict, List, Optional, Tuple
 from uuid     import UUID
 
 from fastapi        import HTTPException, status
-from sqlalchemy     import or_
+from sqlalchemy     import func, or_
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.constants         import utc_now_naive
+from app.core.constants         import (
+    phnom_penh_cutoff_utc_bounds
+    , phnom_penh_day_utc_bounds
+    , utc_now_naive
+)
 from app.core.enum              import REPORT_PERIOD_ENUM, STATUS_CODE_ENUM
 from app.core.log               import logger
+from app.models.base_data_model import DISCHARGE_TYPE_MODEL, REPORT_TYPE_MODEL
 from app.models.data_model      import (
     PATIENT_DISPENSING_ITEM_MODEL
     , PATIENT_DISPENSING_MODEL
     , PATIENT_MODEL
 )
+from app.services.notification_service import NotificationService
 from app.schemas.patient_schema import (
-    PatientCreate
+    DischargeTypeResponse
+    , PatientCreate
     , PatientMedicineUsageItem
     , PatientResponse
     , PatientUpdate
     , PatientUsageReportResponse
 )
+
+
+def _to_naive_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo = None)
+    return dt
 
 
 def _matches_tabs(med, tab_set: Optional[set]) -> bool:
@@ -37,22 +52,96 @@ def _matches_tabs(med, tab_set: Optional[set]) -> bool:
 class PatientService:
 
     @staticmethod
-    def to_response(patient: PATIENT_MODEL) -> PatientResponse:
+    def list_discharge_types(session: Session) -> List[DISCHARGE_TYPE_MODEL]:
+        rows = (
+            session.query(DISCHARGE_TYPE_MODEL)
+            .filter(
+                DISCHARGE_TYPE_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , DISCHARGE_TYPE_MODEL.deleted_datetime.is_(None)
+            )
+            .order_by(DISCHARGE_TYPE_MODEL.record_order, DISCHARGE_TYPE_MODEL.code)
+            .all()
+        )
+        if not rows:
+            defaults = [
+                ("DEATH", "Death", "ស្លាប់", 1),
+                ("TRANSFER", "Transferred / Referred", "បញ្ជូន", 2),
+                ("REQUESTED", "Requested discharge", "សុំចេញ", 3),
+            ]
+            for code, name, name_kh, order in defaults:
+                existing = session.query(DISCHARGE_TYPE_MODEL).filter(DISCHARGE_TYPE_MODEL.code == code).first()
+                if not existing:
+                    session.add(
+                        DISCHARGE_TYPE_MODEL(
+                            code           = code
+                            , name         = name
+                            , name_kh      = name_kh
+                            , record_order = order
+                            , status_code  = STATUS_CODE_ENUM.ACTIVE.value
+                            , created_by   = "SYSTEM"
+                        )
+                    )
+            session.commit()
+            rows = (
+                session.query(DISCHARGE_TYPE_MODEL)
+                .filter(
+                    DISCHARGE_TYPE_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                    , DISCHARGE_TYPE_MODEL.deleted_datetime.is_(None)
+                )
+                .order_by(DISCHARGE_TYPE_MODEL.record_order, DISCHARGE_TYPE_MODEL.code)
+                .all()
+            )
+        return rows
+
+
+    @staticmethod
+    def _require_discharge_type(session: Session, code: str) -> DISCHARGE_TYPE_MODEL:
+        row = (
+            session.query(DISCHARGE_TYPE_MODEL)
+            .filter(
+                DISCHARGE_TYPE_MODEL.code == code
+                , DISCHARGE_TYPE_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , DISCHARGE_TYPE_MODEL.deleted_datetime.is_(None)
+            )
+            .first()
+        )
+        if not row:
+            raise HTTPException(
+                status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                , detail    = "Discharge type not found or inactive."
+            )
+        return row
+
+
+    @classmethod
+    def _discharge_type_map(cls, session: Session) -> Dict[str, DISCHARGE_TYPE_MODEL]:
+        return {d.code: d for d in cls.list_discharge_types(session)}
+
+
+    @staticmethod
+    def to_response(
+        patient  : PATIENT_MODEL
+        , dt_map : Optional[Dict[str, DISCHARGE_TYPE_MODEL]] = None
+    ) -> PatientResponse:
+        dt = dt_map.get(patient.discharge_type_code) if (dt_map and patient.discharge_type_code) else None
         return PatientResponse(
-            id                 = patient.id
-            , patient_code     = patient.patient_code
-            , full_name        = patient.full_name
-            , sex              = patient.sex
-            , age              = patient.age
-            , diagnostic       = patient.diagnostic
-            , pob_province     = patient.pob_province
-            , date_in          = patient.date_in
-            , date_out         = patient.date_out
-            , admission_status = "DISCHARGED" if patient.date_out is not None else "ADMITTED"
-            , note             = patient.note
-            , status_code      = patient.status_code
-            , created_datetime = patient.created_datetime
-            , updated_datetime = patient.updated_datetime
+            id                       = patient.id
+            , patient_code           = patient.patient_code
+            , full_name              = patient.full_name
+            , sex                    = patient.sex
+            , age                    = patient.age
+            , diagnostic             = patient.diagnostic
+            , pob_province           = patient.pob_province
+            , date_in                = patient.date_in
+            , date_out               = patient.date_out
+            , discharge_type_code    = patient.discharge_type_code
+            , discharge_type_name    = dt.name if dt else None
+            , discharge_type_name_kh = dt.name_kh if dt else None
+            , admission_status       = "DISCHARGED" if patient.date_out is not None else "ADMITTED"
+            , note                   = patient.note
+            , status_code            = patient.status_code
+            , created_datetime       = patient.created_datetime
+            , updated_datetime       = patient.updated_datetime
         )
 
 
@@ -70,24 +159,42 @@ class PatientService:
 
     @classmethod
     def create_patient(cls, session: Session, payload: PatientCreate, username: str) -> PatientResponse:
-        if payload.date_out and payload.date_in and payload.date_out < payload.date_in:
+        date_in  = _to_naive_utc(payload.date_in) or utc_now_naive()
+        date_out = _to_naive_utc(payload.date_out)
+        dt_code  = (payload.discharge_type_code or "").strip() or None
+        if dt_code:
+            cls._require_discharge_type(session, dt_code)
+            if date_out is None:
+                date_out = utc_now_naive()
+        if date_out and date_in and date_out < date_in:
             raise HTTPException(
                 status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
                 , detail    = "Date out cannot be before date in."
             )
         patient = PATIENT_MODEL(
-            patient_code   = payload.patient_code
-            , full_name    = payload.full_name
-            , sex          = payload.sex
-            , age          = payload.age
-            , diagnostic   = payload.diagnostic
-            , pob_province = payload.pob_province
-            , date_in      = payload.date_in
-            , date_out     = payload.date_out
-            , note         = payload.note
-            , created_by   = username
+            patient_code          = payload.patient_code
+            , full_name           = payload.full_name
+            , sex                 = payload.sex
+            , age                 = payload.age
+            , diagnostic          = payload.diagnostic
+            , pob_province        = payload.pob_province
+            , date_in             = date_in
+            , date_out            = date_out
+            , discharge_type_code = dt_code
+            , note                = payload.note
+            , created_by          = username
         )
         session.add(patient)
+        session.flush()
+        NotificationService.log(
+            session
+            , action         = "ADD"
+            , entity_type    = "PATIENT"
+            , entity_id      = patient.id
+            , title          = f"Admitted patient: {patient.full_name}"
+            , title_kh       = f"បានបញ្ចូលអ្នកជំងឺថ្មី៖ {patient.full_name}"
+            , actor_username = username
+        )
         session.commit()
         session.refresh(patient)
         logger.info(
@@ -95,7 +202,7 @@ class PatientService:
             , f"patient_id: {patient.id}"
             , f"username: {username}"
         )
-        return cls.to_response(patient)
+        return cls.to_response(patient, cls._discharge_type_map(session))
 
 
     @classmethod
@@ -132,11 +239,14 @@ class PatientService:
             elif st == "DISCHARGED":
                 query = query.filter(PATIENT_MODEL.date_out.is_not(None))
         if date_in:
-            query = query.filter(PATIENT_MODEL.date_in == date_in)
+            s_utc, e_utc = phnom_penh_day_utc_bounds(date_in)
+            query = query.filter(PATIENT_MODEL.date_in >= s_utc, PATIENT_MODEL.date_in <= e_utc)
         if start_date:
-            query = query.filter(PATIENT_MODEL.date_in >= start_date)
+            s_utc, _ = phnom_penh_day_utc_bounds(start_date)
+            query = query.filter(PATIENT_MODEL.date_in >= s_utc)
         if end_date:
-            query = query.filter(PATIENT_MODEL.date_in <= end_date)
+            _, e_utc = phnom_penh_day_utc_bounds(end_date)
+            query = query.filter(PATIENT_MODEL.date_in <= e_utc)
 
         total = query.count()
         rows  = (
@@ -149,7 +259,8 @@ class PatientService:
             .limit(limit)
             .all()
         )
-        return [cls.to_response(r) for r in rows], total
+        dt_map = cls._discharge_type_map(session)
+        return [cls.to_response(r, dt_map) for r in rows], total
 
 
     @staticmethod
@@ -184,6 +295,19 @@ class PatientService:
     ) -> PatientResponse:
         patient  = cls.get_patient(session, patient_id)
         updates  = payload.model_dump(exclude_unset = True)
+        if "date_in" in updates and updates["date_in"] is not None:
+            updates["date_in"] = _to_naive_utc(updates["date_in"])
+        if "date_out" in updates:
+            updates["date_out"] = _to_naive_utc(updates["date_out"])
+        if "discharge_type_code" in updates:
+            dt_code = (updates["discharge_type_code"] or "").strip() or None
+            updates["discharge_type_code"] = dt_code
+            if dt_code:
+                cls._require_discharge_type(session, dt_code)
+                if updates.get("date_out") is None and patient.date_out is None:
+                    updates["date_out"] = utc_now_naive()
+            elif "date_out" not in updates:
+                updates["date_out"] = None
         new_in   = updates.get("date_in", patient.date_in)
         new_out  = updates.get("date_out", patient.date_out)
         if new_out and new_in and new_out < new_in:
@@ -195,6 +319,17 @@ class PatientService:
             setattr(patient, k, v)
         patient.updated_by       = username
         patient.updated_datetime = utc_now_naive()
+        NotificationService.log(
+            session
+            , action         = "UPDATE"
+            , entity_type    = "PATIENT"
+            , entity_id      = patient.id
+            , title          = f"Updated patient: {patient.full_name}"
+            , title_kh       = f"បានកែប្រែព័ត៌មានអ្នកជំងឺ៖ {patient.full_name}"
+            , message        = f"Discharge: {patient.discharge_type_code}" if patient.discharge_type_code else None
+            , message_kh     = f"ប្រភេទចេញ៖ {patient.discharge_type_code}" if patient.discharge_type_code else None
+            , actor_username = username
+        )
         session.commit()
         session.refresh(patient)
         logger.info(
@@ -202,7 +337,7 @@ class PatientService:
             , f"patient_id: {patient_id}"
             , f"username: {username}"
         )
-        return cls.to_response(patient)
+        return cls.to_response(patient, cls._discharge_type_map(session))
 
 
     @classmethod
@@ -211,6 +346,15 @@ class PatientService:
         patient.status_code      = STATUS_CODE_ENUM.DELETED.value
         patient.deleted_by       = username
         patient.deleted_datetime = utc_now_naive()
+        NotificationService.log(
+            session
+            , action         = "DELETE"
+            , entity_type    = "PATIENT"
+            , entity_id      = patient.id
+            , title          = f"Deleted patient: {patient.full_name}"
+            , title_kh       = f"បានលុបអ្នកជំងឺ៖ {patient.full_name}"
+            , actor_username = username
+        )
         session.commit()
         logger.info(
             "PatientService.delete_patient: soft-deleted"
@@ -233,12 +377,23 @@ class PatientService:
         s_date, e_date = cls.resolve_period_range(start_date, period, end_date)
         tab_set = {t.strip().upper() for t in tabs.split(",") if t.strip()} if tabs else None
 
+        rt = (
+            session.query(REPORT_TYPE_MODEL.day_start_time)
+            .filter(
+                REPORT_TYPE_MODEL.code == "PATIENT_USAGE"
+                , REPORT_TYPE_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , REPORT_TYPE_MODEL.deleted_datetime.is_(None)
+            )
+            .first()
+        )
+        day_start = rt[0] if rt and rt[0] else "00:00"
+        start_utc, end_utc_excl = phnom_penh_cutoff_utc_bounds(s_date, e_date, day_start)
         query = (
             session.query(PATIENT_DISPENSING_MODEL)
             .options(joinedload(PATIENT_DISPENSING_MODEL.items).joinedload(PATIENT_DISPENSING_ITEM_MODEL.medicine))
             .filter(
-                PATIENT_DISPENSING_MODEL.dispense_date >= s_date
-                , PATIENT_DISPENSING_MODEL.dispense_date <= e_date
+                PATIENT_DISPENSING_MODEL.dispense_date >= start_utc
+                , PATIENT_DISPENSING_MODEL.dispense_date < end_utc_excl
                 , PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
                 , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
             )

@@ -7,7 +7,7 @@ from fastapi        import HTTPException, status
 from sqlalchemy     import or_
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.constants         import utc_now_naive
+from app.core.constants         import to_naive_utc, utc_now_naive
 from app.core.enum              import STATUS_CODE_ENUM
 from app.core.log               import logger
 from app.models.base_data_model import MEDICINE_MODEL
@@ -29,6 +29,8 @@ from app.schemas.stock_schema   import (
     , StockMovementResponse
     , StockWriteOffCreate
 )
+from app.services.medicine_tab_util    import apply_tabs
+from app.services.notification_service import NotificationService
 
 _WRITEOFF_TYPES = frozenset({"EXPIRED", "DAMAGED", "ADJUSTMENT"})
 
@@ -265,7 +267,7 @@ class StockService:
                 , medicine_id   = med.id
                 , batch_id      = batch.id
                 , movement_type = "IN"
-                , movement_date = in_date
+                , movement_date = to_naive_utc(in_date) or utc_now_naive()
                 , quantity      = total_qty
                 , note          = note
                 , created_by    = username
@@ -339,6 +341,17 @@ class StockService:
             , note            = payload.note
             , username        = username
         )
+        NotificationService.log(
+            session
+            , action         = "ADD"
+            , entity_type    = "STOCK"
+            , entity_id      = batch.id
+            , title          = f"Added stock: {med.name}"
+            , title_kh       = f"បានបញ្ចូលស្តុក៖ {med.name}"
+            , message        = f"+{batch.total_qty}"
+            , message_kh     = f"+{batch.total_qty}"
+            , actor_username = username
+        )
         session.commit()
         session.refresh(batch)
         batch.medicine = med
@@ -387,6 +400,17 @@ class StockService:
             )
             created.append(batch)
 
+        if created:
+            NotificationService.log(
+                session
+                , action         = "ADD"
+                , entity_type    = "STOCK"
+                , title          = f"Added stock ({len(created)} batch(es))"
+                , title_kh       = f"បានបញ្ចូលស្តុកឱសថ ({len(created)} ឡូត៍)"
+                , message        = ", ".join(f"{b.medicine.name}: +{b.total_qty}" for b in created[:3] if b.medicine)
+                , message_kh     = ", ".join(f"{b.medicine.name}: +{b.total_qty}" for b in created[:3] if b.medicine)
+                , actor_username = username
+            )
         session.commit()
         user_map = cls._user_fullname_map(session, {username})
         for b in created:
@@ -464,11 +488,23 @@ class StockService:
         )
         if in_mv:
             in_mv.quantity         = batch.total_qty
-            in_mv.movement_date    = batch.input_date
+            in_mv.movement_date    = to_naive_utc(batch.input_date) or utc_now_naive()
             in_mv.note             = batch.note
             in_mv.updated_by       = username
             in_mv.updated_datetime = now_utc
 
+        med_name = batch.medicine.name if batch.medicine else "Medicine"
+        NotificationService.log(
+            session
+            , action         = "UPDATE"
+            , entity_type    = "STOCK"
+            , entity_id      = batch.id
+            , title          = f"Updated stock batch: {med_name}"
+            , title_kh       = f"បានកែប្រែឡូត៍ស្តុក៖ {med_name}"
+            , message        = f"Total: {batch.total_qty}, Remaining: {batch.remaining_qty}"
+            , message_kh     = f"ចំនួនសរុប៖ {batch.total_qty} · នៅសល់៖ {batch.remaining_qty}"
+            , actor_username = username
+        )
         session.commit()
         session.refresh(batch)
         user_map = cls._user_fullname_map(session, {batch.created_by})
@@ -510,6 +546,17 @@ class StockService:
             , "deleted_by"       : username
             , "deleted_datetime" : now_utc
         })
+        NotificationService.log(
+            session
+            , action         = "DELETE"
+            , entity_type    = "STOCK"
+            , entity_id      = batch.id
+            , title          = f"Deleted stock batch ({batch.batch_no or 'No batch'})"
+            , title_kh       = f"បានលុបឡូត៍ស្តុក ({batch.batch_no or 'គ្មានលេខឡូត៍'})"
+            , message        = f"Qty: {batch.total_qty}"
+            , message_kh     = f"ចំនួន៖ {batch.total_qty}"
+            , actor_username = username
+        )
         session.commit()
 
 
@@ -558,7 +605,7 @@ class StockService:
             , medicine_id   = batch.medicine_id
             , batch_id      = batch.id
             , movement_type = mv_type
-            , movement_date = payload.movement_date or date.today()
+            , movement_date = to_naive_utc(payload.movement_date) or utc_now_naive()
             , quantity      = payload.quantity
             , note          = payload.note
             , created_by    = username
@@ -706,18 +753,8 @@ class StockService:
             query = query.filter(STOCK_BATCH_MODEL.department_code == department_code)
         if medicine_id:
             query = query.filter(STOCK_BATCH_MODEL.medicine_id == medicine_id)
-        if tab == "NARCOTIC":
-            query = query.filter(MEDICINE_MODEL.is_narcotic.is_(True))
-        elif tab == "TABLET":
-            query = query.filter(
-                MEDICINE_MODEL.category_code == "TABLET"
-                , MEDICINE_MODEL.is_narcotic.is_(False)
-            )
-        elif tab == "INJECTION":
-            query = query.filter(
-                MEDICINE_MODEL.category_code == "INJECTION"
-                , MEDICINE_MODEL.is_narcotic.is_(False)
-            )
+        if tab:
+            query = apply_tabs(query, tab)
 
         avail = (availability or "").strip().upper()
         if avail == "AVAILABLE":

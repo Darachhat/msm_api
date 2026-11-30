@@ -11,12 +11,18 @@ from app.models.data_model       import USER_MODEL
 from app.schemas.base_schema     import IResponseBase
 from app.schemas.medicine_schema import (
     DepartmentResponse
+    , MedicineCategoryCreate
+    , MedicineCategoryResponse
+    , MedicineCategoryUpdate
     , MedicineCreate
+    , MedicineFormCreate
     , MedicineFormResponse
+    , MedicineFormUpdate
     , MedicineResponse
     , MedicineUpdate
 )
-from app.services.medicine_service import MedicineService
+from app.services.medicine_service      import MedicineService
+from app.services.medicine_type_service import MedicineTypeService
 
 router = APIRouter()
 
@@ -27,11 +33,134 @@ router = APIRouter()
     , summary        = "List medicine forms"
 )
 def list_medicine_forms(
-    session        : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(get_current_user)
+    include_inactive : bool       = Query(False)
+    , session        : Session    = Depends(getSession)
+    , current_user   : USER_MODEL = Depends(get_current_user)
 ):
-    rows = MedicineService.list_forms(session)
-    return IResponseBase(data = [MedicineFormResponse.model_validate(r) for r in rows])
+    return IResponseBase(data = MedicineTypeService.list_forms(session, include_inactive))
+
+
+@router.post(
+    "/forms"
+    , response_model = IResponseBase[MedicineFormResponse]
+    , summary        = "Create medicine form"
+)
+def create_medicine_form(
+    payload        : MedicineFormCreate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.WRITE)
+    )
+):
+    return IResponseBase(
+        data      = MedicineTypeService.create_form(session, payload, current_user.username)
+        , message = "Medicine form created"
+    )
+
+
+@router.put(
+    "/forms/{form_id}"
+    , response_model = IResponseBase[MedicineFormResponse]
+    , summary        = "Update medicine form"
+)
+def update_medicine_form(
+    form_id        : UUID
+    , payload      : MedicineFormUpdate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
+    )
+):
+    return IResponseBase(
+        data      = MedicineTypeService.update_form(session, form_id, payload, current_user.username)
+        , message = "Medicine form updated"
+    )
+
+
+@router.delete(
+    "/forms/{form_id}"
+    , response_model = IResponseBase[dict]
+    , summary        = "Delete medicine form (blocked while used)"
+)
+def delete_medicine_form(
+    form_id        : UUID
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.DELETE)
+    )
+):
+    return IResponseBase(
+        data      = MedicineTypeService.delete_form(session, form_id, current_user.username)
+        , message = "Medicine form deleted"
+    )
+
+
+@router.get(
+    "/categories"
+    , response_model = IResponseBase[List[MedicineCategoryResponse]]
+    , summary        = "List medicine types (categories)"
+)
+def list_medicine_categories(
+    include_inactive : bool       = Query(False)
+    , session        : Session    = Depends(getSession)
+    , current_user   : USER_MODEL = Depends(get_current_user)
+):
+    return IResponseBase(data = MedicineTypeService.list_categories(session, include_inactive))
+
+
+@router.post(
+    "/categories"
+    , response_model = IResponseBase[MedicineCategoryResponse]
+    , summary        = "Create medicine type"
+)
+def create_medicine_category(
+    payload        : MedicineCategoryCreate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.WRITE)
+    )
+):
+    return IResponseBase(
+        data      = MedicineTypeService.create_category(session, payload, current_user.username)
+        , message = "Medicine type created"
+    )
+
+
+@router.put(
+    "/categories/{category_id}"
+    , response_model = IResponseBase[MedicineCategoryResponse]
+    , summary        = "Update medicine type"
+)
+def update_medicine_category(
+    category_id    : UUID
+    , payload      : MedicineCategoryUpdate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
+    )
+):
+    return IResponseBase(
+        data      = MedicineTypeService.update_category(session, category_id, payload, current_user.username)
+        , message = "Medicine type updated"
+    )
+
+
+@router.delete(
+    "/categories/{category_id}"
+    , response_model = IResponseBase[dict]
+    , summary        = "Delete medicine type (blocked while it has medicines)"
+)
+def delete_medicine_category(
+    category_id    : UUID
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.DELETE)
+    )
+):
+    return IResponseBase(
+        data      = MedicineTypeService.delete_category(session, category_id, current_user.username)
+        , message = "Medicine type deleted"
+    )
 
 
 @router.get(

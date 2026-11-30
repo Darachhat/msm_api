@@ -6,6 +6,7 @@ from app.api.v1.handler import (
     , dispensing_handler
     , file_handler
     , medicine_handler
+    , notification_handler
     , patient_handler
     , report_handler
     , setting_handler
@@ -24,4 +25,5 @@ router.include_router(stock_handler.router      , prefix = "/stock"       , tags
 router.include_router(signature_handler.router  , prefix = "/signatures"  , tags = ["Digital Signatures"])
 router.include_router(report_handler.router     , prefix = "/reports"     , tags = ["Excel Reports"])
 router.include_router(file_handler.router       , prefix = "/files"       , tags = ["Files (OSM Preview & Download)"])
-router.include_router(setting_handler.router    , prefix = "/settings"    , tags = ["Settings (Users, Roles, Permissions, Login History)"])
+router.include_router(setting_handler.router      , prefix = "/settings"      , tags = ["Settings (Users, Roles, Permissions, Login History)"])
+router.include_router(notification_handler.router , prefix = "/notifications" , tags = ["Notifications"])

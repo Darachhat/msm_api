@@ -11,8 +11,8 @@ from app.core.constants         import utc_now_naive
 from app.core.enum              import ROLE_CODE_ENUM, STATUS_CODE_ENUM
 from app.core.log               import logger
 from app.core.security          import hash_password
-from app.models.base_data_model import ROLE_MODEL
-from app.models.data_model      import REFRESH_TOKEN_MODEL, USER_MODEL
+from app.models.base_data_model import REPORT_TYPE_MODEL, ROLE_MODEL, SHIFT_MODEL
+from app.models.data_model      import PATIENT_DISPENSING_MODEL, REFRESH_TOKEN_MODEL, USER_MODEL
 from app.models.track_model     import AUTH_AUDIT_LOG_MODEL
 from app.schemas.setting_schema import (
     LoginHistoryResponse
@@ -20,6 +20,9 @@ from app.schemas.setting_schema import (
     , RolePermissionResponse
     , RoleResponse
     , RoleUpdate
+    , ShiftCreate
+    , ShiftSettingResponse
+    , ShiftUpdate
     , UserCreateByAdmin
     , UserUpdateByAdmin
 )
@@ -447,3 +450,208 @@ class SettingService:
             for row in rows
         ]
         return items, total
+
+
+    @staticmethod
+    def list_report_types(session: Session) -> List[REPORT_TYPE_MODEL]:
+        return (
+            session.query(REPORT_TYPE_MODEL)
+            .filter(
+                REPORT_TYPE_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , REPORT_TYPE_MODEL.deleted_datetime.is_(None)
+            )
+            .order_by(REPORT_TYPE_MODEL.record_order, REPORT_TYPE_MODEL.code)
+            .all()
+        )
+
+
+    @classmethod
+    def update_all_report_types(
+        cls
+        , session        : Session
+        , username       : str
+        , day_start_time : Optional[str]  = None
+        , allow_print    : Optional[bool] = None
+        , allow_excel    : Optional[bool] = None
+    ) -> List[REPORT_TYPE_MODEL]:
+        rows = cls.list_report_types(session)
+        now  = utc_now_naive()
+        for r in rows:
+            if day_start_time is not None:
+                r.day_start_time = day_start_time
+            if allow_print is not None:
+                r.allow_print = allow_print
+            if allow_excel is not None:
+                r.allow_excel = allow_excel
+            r.updated_by       = username
+            r.updated_datetime = now
+        session.commit()
+        return cls.list_report_types(session)
+
+
+    @staticmethod
+    def update_report_type(
+        session          : Session
+        , code           : str
+        , username       : str
+        , day_start_time : Optional[str]  = None
+        , allow_print    : Optional[bool] = None
+        , allow_excel    : Optional[bool] = None
+    ) -> REPORT_TYPE_MODEL:
+        row = (
+            session.query(REPORT_TYPE_MODEL)
+            .filter(
+                REPORT_TYPE_MODEL.code == code.strip().upper()
+                , REPORT_TYPE_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , REPORT_TYPE_MODEL.deleted_datetime.is_(None)
+            )
+            .first()
+        )
+        if not row:
+            raise HTTPException(
+                status_code = status.HTTP_404_NOT_FOUND
+                , detail    = "Report type not found."
+            )
+        if day_start_time is not None:
+            row.day_start_time = day_start_time
+        if allow_print is not None:
+            row.allow_print = allow_print
+        if allow_excel is not None:
+            row.allow_excel = allow_excel
+        row.updated_by       = username
+        row.updated_datetime = utc_now_naive()
+        session.commit()
+        session.refresh(row)
+        return row
+
+
+    # --- Shifts (base_data.shift) ---
+    @staticmethod
+    def _shift_usage_counts(session: Session) -> Dict[str, int]:
+        rows = (
+            session.query(PATIENT_DISPENSING_MODEL.shift_code, func.count(PATIENT_DISPENSING_MODEL.id))
+            .filter(
+                PATIENT_DISPENSING_MODEL.shift_code.isnot(None)
+                , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
+                , PATIENT_DISPENSING_MODEL.status_code != STATUS_CODE_ENUM.DELETED.value
+            )
+            .group_by(PATIENT_DISPENSING_MODEL.shift_code)
+            .all()
+        )
+        return {code: count for code, count in rows}
+
+    @staticmethod
+    def _shift_usage_count(session: Session, code: str) -> int:
+        return (
+            session.query(func.count(PATIENT_DISPENSING_MODEL.id))
+            .filter(
+                PATIENT_DISPENSING_MODEL.shift_code == code
+                , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
+                , PATIENT_DISPENSING_MODEL.status_code != STATUS_CODE_ENUM.DELETED.value
+            )
+            .scalar()
+        ) or 0
+
+    @staticmethod
+    def _get_shift(session: Session, shift_id: UUID) -> SHIFT_MODEL:
+        row = (
+            session.query(SHIFT_MODEL)
+            .filter(
+                SHIFT_MODEL.id == shift_id
+                , SHIFT_MODEL.deleted_datetime.is_(None)
+                , SHIFT_MODEL.status_code != STATUS_CODE_ENUM.DELETED.value
+            )
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "Shift not found.")
+        return row
+
+    @classmethod
+    def list_shifts(cls, session: Session, include_inactive: bool = True) -> List[ShiftSettingResponse]:
+        query = session.query(SHIFT_MODEL).filter(
+            SHIFT_MODEL.deleted_datetime.is_(None)
+            , SHIFT_MODEL.status_code != STATUS_CODE_ENUM.DELETED.value
+        )
+        if not include_inactive:
+            query = query.filter(SHIFT_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value)
+        rows   = query.order_by(SHIFT_MODEL.record_order, SHIFT_MODEL.code).all()
+        counts = cls._shift_usage_counts(session)
+        result = []
+        for s in rows:
+            res             = ShiftSettingResponse.model_validate(s)
+            res.usage_count = counts.get(s.code, 0)
+            result.append(res)
+        return result
+
+    @classmethod
+    def create_shift(cls, session: Session, payload: ShiftCreate, username: str) -> ShiftSettingResponse:
+        code = payload.code.strip().upper()
+        if payload.status_code not in (STATUS_CODE_ENUM.ACTIVE.value, STATUS_CODE_ENUM.INACTIVE.value):
+            raise HTTPException(
+                status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                , detail    = "status_code must be ACTIVE or INACTIVE."
+            )
+        if session.query(SHIFT_MODEL.id).filter(SHIFT_MODEL.code == code).first():
+            raise HTTPException(status_code = status.HTTP_409_CONFLICT, detail = "Shift code already exists.")
+
+        row = SHIFT_MODEL(
+            code           = code
+            , name         = payload.name.strip()
+            , name_kh      = payload.name_kh.strip()
+            , start_time   = payload.start_time
+            , end_time     = payload.end_time
+            , record_order = payload.record_order
+            , status_code  = payload.status_code
+            , created_by   = username
+        )
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        logger.info("SettingService.create_shift: created", f"code: {row.code}", f"username: {username}")
+        res             = ShiftSettingResponse.model_validate(row)
+        res.usage_count = 0
+        return res
+
+    @classmethod
+    def update_shift(cls, session: Session, shift_id: UUID, payload: ShiftUpdate, username: str) -> ShiftSettingResponse:
+        row  = cls._get_shift(session, shift_id)
+        data = payload.model_dump(exclude_unset = True)
+
+        if "status_code" in data:
+            if data["status_code"] is None:
+                data.pop("status_code")
+            elif data["status_code"] not in (STATUS_CODE_ENUM.ACTIVE.value, STATUS_CODE_ENUM.INACTIVE.value):
+                raise HTTPException(
+                    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                    , detail    = "status_code must be ACTIVE or INACTIVE."
+                )
+
+        for field, value in data.items():
+            if field in ("name", "name_kh") and isinstance(value, str):
+                value = value.strip()
+            setattr(row, field, value)
+
+        row.updated_by       = username
+        row.updated_datetime = utc_now_naive()
+        session.commit()
+        session.refresh(row)
+        logger.info("SettingService.update_shift: updated", f"code: {row.code}", f"username: {username}")
+        res             = ShiftSettingResponse.model_validate(row)
+        res.usage_count = cls._shift_usage_count(session, row.code)
+        return res
+
+    @classmethod
+    def delete_shift(cls, session: Session, shift_id: UUID, username: str) -> dict:
+        row = cls._get_shift(session, shift_id)
+        if cls._shift_usage_count(session, row.code) > 0:
+            raise HTTPException(
+                status_code = status.HTTP_409_CONFLICT
+                , detail    = "This shift is used by dispensing records. Deactivate it instead."
+            )
+        row.status_code      = STATUS_CODE_ENUM.DELETED.value
+        row.deleted_by       = username
+        row.deleted_datetime = utc_now_naive()
+        session.commit()
+        logger.info("SettingService.delete_shift: deleted", f"code: {row.code}", f"username: {username}")
+        return {"id": str(row.id), "deleted": True}

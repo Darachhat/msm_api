@@ -1,13 +1,13 @@
 from datetime import date
 from decimal  import Decimal
-from typing   import List, Optional
+from typing   import Dict, List, Optional
 from uuid     import UUID
 
 from pydantic import BaseModel
 
 
 class StockStatusByTabItem(BaseModel):
-    tab_code : str  # INJECTION | TABLET | NARCOTIC
+    tab_code : str  # medicine category code
     ok       : int  = 0
     low      : int  = 0
     out      : int  = 0
@@ -50,6 +50,7 @@ class UsageTrendPoint(BaseModel):
     injection  : Decimal = Decimal("0")
     tablet     : Decimal = Decimal("0")
     narcotic   : Decimal = Decimal("0")
+    by_category : Dict[str, Decimal] = {}  # category code -> quantity (all medicine types)
     admissions : int     = 0
 
 

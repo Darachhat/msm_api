@@ -65,14 +65,76 @@ class MedicineResponse(BaseModel):
 
 
 class MedicineFormResponse(BaseModel):
-    id           : UUID
-    code         : str
-    name         : str
-    name_kh      : Optional[str] = None
-    unit_label   : Optional[str] = None
-    record_order : int           = 0
+    id             : UUID
+    code           : str
+    name           : str
+    name_kh        : Optional[str] = None
+    unit_label     : Optional[str] = None
+    record_order   : int           = 0
+    is_system      : bool          = False
+    status_code    : str           = "ACTIVE"
+    medicine_count : int           = 0
 
     model_config = ConfigDict(from_attributes = True)
+
+
+CODE_PATTERN = r"^[A-Z][A-Z0-9_]{1,49}$"
+COLOR_PATTERN = r"^#[0-9a-fA-F]{6}$"
+
+
+class MedicineCategoryCreate(BaseModel):
+    code              : str           = Field(..., pattern = CODE_PATTERN)
+    name              : str           = Field(..., min_length = 1, max_length = 150)
+    name_kh           : str           = Field(..., min_length = 1, max_length = 150)
+    record_order      : int           = Field(default = 0, ge = 0, le = 32000)
+    color             : Optional[str] = Field(None, pattern = COLOR_PATTERN)
+    is_narcotic       : bool          = False
+    requires_doctor   : bool          = False
+    default_form_code : Optional[str] = Field(None, max_length = 50)
+
+
+class MedicineCategoryUpdate(BaseModel):
+    name              : Optional[str]  = Field(None, min_length = 1, max_length = 150)
+    name_kh           : Optional[str]  = Field(None, min_length = 1, max_length = 150)
+    record_order      : Optional[int]  = Field(None, ge = 0, le = 32000)
+    color             : Optional[str]  = Field(None, pattern = COLOR_PATTERN)
+    is_narcotic       : Optional[bool] = None
+    requires_doctor   : Optional[bool] = None
+    default_form_code : Optional[str]  = Field(None, max_length = 50)
+    status_code       : Optional[str]  = None
+
+
+class MedicineCategoryResponse(BaseModel):
+    id                : UUID
+    code              : str
+    name              : str
+    name_kh           : str
+    record_order      : int           = 0
+    color             : Optional[str] = None
+    is_narcotic       : bool          = False
+    requires_doctor   : bool          = False
+    default_form_code : Optional[str] = None
+    is_system         : bool          = False
+    status_code       : str           = "ACTIVE"
+    medicine_count    : int           = 0
+
+    model_config = ConfigDict(from_attributes = True)
+
+
+class MedicineFormCreate(BaseModel):
+    code         : str           = Field(..., pattern = CODE_PATTERN)
+    name         : str           = Field(..., min_length = 1, max_length = 100)
+    name_kh      : Optional[str] = Field(None, max_length = 100)
+    unit_label   : Optional[str] = Field(None, max_length = 50)
+    record_order : int           = Field(default = 0, ge = 0, le = 32000)
+
+
+class MedicineFormUpdate(BaseModel):
+    name         : Optional[str] = Field(None, min_length = 1, max_length = 100)
+    name_kh      : Optional[str] = Field(None, max_length = 100)
+    unit_label   : Optional[str] = Field(None, max_length = 50)
+    record_order : Optional[int] = Field(None, ge = 0, le = 32000)
+    status_code  : Optional[str] = None
 
 
 class DepartmentResponse(BaseModel):

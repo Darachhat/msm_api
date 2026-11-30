@@ -122,7 +122,7 @@ class DEPARTMENT_MODEL(Base):
 
 
 class MEDICINE_CATEGORY_MODEL(Base):
-    """base_data.medicine_category — TABLET (ថ្នាំគ្រាប់) / INJECTION (ថ្នាំចាក់)."""
+    """base_data.medicine_category — the medicine type / tab (TABLET, INJECTION, NARCOTIC, ...)."""
 
     __tablename__  = "medicine_category"
     __table_args__ = {"schema": "base_data"}
@@ -132,6 +132,15 @@ class MEDICINE_CATEGORY_MODEL(Base):
     name         : Mapped[str]                 = mapped_column(String(150), nullable=False)
     name_kh      : Mapped[str]                 = mapped_column(String(150), nullable=False)
     record_order : Mapped[int]                 = mapped_column(SmallInteger, nullable=False, default=0)
+    color             : Mapped[Optional[str]]  = mapped_column(String(20), nullable=True)
+    is_narcotic       : Mapped[bool]           = mapped_column(Boolean, nullable=False, default=False)
+    requires_doctor   : Mapped[bool]           = mapped_column(Boolean, nullable=False, default=False)
+    default_form_code : Mapped[Optional[str]]  = mapped_column(
+        String(50)
+        , ForeignKey("base_data.medicine_form.code")
+        , nullable = True
+    )
+    is_system         : Mapped[bool]           = mapped_column(Boolean, nullable=False, default=False)
     translate_id : Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True)
         , ForeignKey("base_data.translate.id")
@@ -151,6 +160,7 @@ class MEDICINE_FORM_MODEL(Base):
     name_kh      : Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     unit_label   : Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     record_order : Mapped[int]           = mapped_column(SmallInteger, nullable=False, default=0)
+    is_system    : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=False)
 
 
 class MEDICINE_MODEL(Base):
@@ -204,5 +214,37 @@ class REPORT_TYPE_MODEL(Base):
     id          : Mapped[uuid.UUID]     = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     code        : Mapped[str]           = mapped_column(String(50), nullable=False, unique=True)
     name        : Mapped[str]           = mapped_column(String(255), nullable=False)
-    name_kh     : Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    description : Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    name_kh        : Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    description    : Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    day_start_time : Mapped[str]           = mapped_column(String(5), nullable=False, default="00:00")
+    record_order   : Mapped[int]           = mapped_column(SmallInteger, nullable=False, default=0)
+    allow_print    : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True)
+    allow_excel    : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True)
+
+
+class DISCHARGE_TYPE_MODEL(Base):
+    """base_data.discharge_type — Patient discharge types (ស្លាប់, បញ្ជូន, សុំចេញ)."""
+
+    __tablename__  = "discharge_type"
+    __table_args__ = {"schema": "base_data"}
+
+    id           : Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    code         : Mapped[str]       = mapped_column(String(50), nullable=False, unique=True)
+    name         : Mapped[str]       = mapped_column(String(150), nullable=False)
+    name_kh      : Mapped[str]       = mapped_column(String(150), nullable=False)
+    record_order : Mapped[int]       = mapped_column(SmallInteger, nullable=False, default=0)
+
+
+class SHIFT_MODEL(Base):
+    """base_data.shift — Work shifts for dispensing (DAY / NIGHT)."""
+
+    __tablename__  = "shift"
+    __table_args__ = {"schema": "base_data"}
+
+    id           : Mapped[uuid.UUID]     = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    code         : Mapped[str]           = mapped_column(String(20), nullable=False, unique=True)
+    name         : Mapped[str]           = mapped_column(String(100), nullable=False)
+    name_kh      : Mapped[str]           = mapped_column(String(100), nullable=False)
+    start_time   : Mapped[Optional[str]] = mapped_column(String(5), nullable=True)
+    end_time     : Mapped[Optional[str]] = mapped_column(String(5), nullable=True)
+    record_order : Mapped[int]           = mapped_column(SmallInteger, nullable=False, default=0)

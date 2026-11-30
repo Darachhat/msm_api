@@ -5,13 +5,14 @@ from uuid     import UUID
 from fastapi        import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps.auth_deps     import require_permission
+from app.api.deps.auth_deps     import get_current_user, require_permission
 from app.core.db                import getSession
 from app.core.enum              import PERMISSION_ACTION_ENUM, SERVICE_MODULE_ENUM
 from app.models.data_model      import USER_MODEL
 from app.schemas.base_schema    import IResponseBase
 from app.schemas.patient_schema import (
-    PatientCreate
+    DischargeTypeResponse
+    , PatientCreate
     , PatientResponse
     , PatientUpdate
     , PatientUsageReportResponse
@@ -71,6 +72,19 @@ def list_patients(
         , offset           = offset
     )
     return IResponseBase(data = rows, total = total)
+
+
+@router.get(
+    "/discharge-types"
+    , response_model = IResponseBase[List[DischargeTypeResponse]]
+    , summary        = "List patient discharge types"
+)
+def list_discharge_types(
+    session        : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(get_current_user)
+):
+    rows = PatientService.list_discharge_types(session)
+    return IResponseBase(data = [DischargeTypeResponse.model_validate(r) for r in rows])
 
 
 @router.get(

@@ -92,3 +92,56 @@ class LoginHistoryResponse(BaseModel):
     login_datetime : datetime
 
     model_config = ConfigDict(from_attributes = True)
+
+
+class ReportTypeResponse(BaseModel):
+    id             : UUID
+    code           : str
+    name           : str
+    name_kh        : Optional[str] = None
+    description    : Optional[str] = None
+    day_start_time : str           = "00:00"
+    record_order   : int           = 0
+    allow_print    : bool          = True
+    allow_excel    : bool          = True
+
+    model_config = ConfigDict(from_attributes = True)
+
+
+class ReportTypeUpdate(BaseModel):
+    day_start_time : Optional[str]  = Field(None, pattern = r"^([01]\d|2[0-3]):[0-5]\d$")
+    allow_print    : Optional[bool] = None
+    allow_excel    : Optional[bool] = None
+
+
+class ShiftSettingResponse(BaseModel):
+    id           : UUID
+    code         : str
+    name         : str
+    name_kh      : str
+    start_time   : Optional[str] = None
+    end_time     : Optional[str] = None
+    record_order : int           = 0
+    status_code  : str           = "ACTIVE"
+    usage_count  : int           = 0
+
+    model_config = ConfigDict(from_attributes = True)
+
+
+class ShiftCreate(BaseModel):
+    code         : str           = Field(..., min_length = 1, max_length = 20, pattern = r"^[A-Za-z0-9_]+$")
+    name         : str           = Field(..., min_length = 1, max_length = 100)
+    name_kh      : str           = Field(..., min_length = 1, max_length = 100)
+    start_time   : Optional[str] = Field(None, pattern = r"^([01]\d|2[0-3]):[0-5]\d$")
+    end_time     : Optional[str] = Field(None, pattern = r"^([01]\d|2[0-3]):[0-5]\d$")
+    record_order : int           = Field(0, ge = 0, le = 999)
+    status_code  : str           = Field("ACTIVE")
+
+
+class ShiftUpdate(BaseModel):
+    name         : Optional[str] = Field(None, min_length = 1, max_length = 100)
+    name_kh      : Optional[str] = Field(None, min_length = 1, max_length = 100)
+    start_time   : Optional[str] = Field(None, pattern = r"^([01]\d|2[0-3]):[0-5]\d$")
+    end_time     : Optional[str] = Field(None, pattern = r"^([01]\d|2[0-3]):[0-5]\d$")
+    record_order : Optional[int] = Field(None, ge = 0, le = 999)
+    status_code  : Optional[str] = None

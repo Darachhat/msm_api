@@ -1,13 +1,20 @@
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal  import Decimal
 from typing   import Dict, List, Optional
 from uuid     import UUID
 
+from sqlalchemy     import func
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.enum              import MEDICINE_CATEGORY_ENUM, STATUS_CODE_ENUM
+from app.core.constants         import (
+    phnom_penh_cutoff_utc_bounds
+    , phnom_penh_day_utc_bounds
+    , utc_to_phnom_penh_date
+    , utc_to_phnom_penh_report_date
+)
+from app.core.enum              import STATUS_CODE_ENUM
 from app.core.log               import logger
-from app.models.base_data_model import MEDICINE_MODEL
+from app.models.base_data_model import MEDICINE_CATEGORY_MODEL, MEDICINE_MODEL
 from app.models.data_model      import (
     PATIENT_DISPENSING_ITEM_MODEL
     , PATIENT_DISPENSING_MODEL
@@ -25,11 +32,12 @@ from app.schemas.dashboard_schema import (
 
 
 def _med_tab(med: MEDICINE_MODEL) -> str:
-    if med.is_narcotic:
-        return "NARCOTIC"
-    if med.category_code == MEDICINE_CATEGORY_ENUM.TABLET.value:
-        return "TABLET"
-    return "INJECTION"
+    """The dashboard tab of a medicine is its category code."""
+    return med.category_code
+
+
+def _new_tab_stat() -> dict:
+    return {"ok": 0, "low": 0, "out": 0, "total": 0}
 
 
 class DashboardService:
@@ -62,7 +70,11 @@ class DashboardService:
             , PATIENT_MODEL.deleted_datetime.is_(None)
         )
         admitted_count = patient_q.filter(PATIENT_MODEL.date_out.is_(None)).count()
-        admitted_today = patient_q.filter(PATIENT_MODEL.date_in == today).count()
+        today_start_utc, today_end_utc = phnom_penh_day_utc_bounds(today)
+        admitted_today = patient_q.filter(
+            PATIENT_MODEL.date_in >= today_start_utc
+            , PATIENT_MODEL.date_in <= today_end_utc
+        ).count()
 
         # 3. Stock batches
         batch_q = (
@@ -117,11 +129,16 @@ class DashboardService:
         nearly_expired.sort(key = lambda x: x.expire_date)
 
         # 4. Stock status by tab + low/out-of-stock list
-        tab_stats = {
-            "INJECTION" : {"ok": 0, "low": 0, "out": 0, "total": 0}
-            , "TABLET"  : {"ok": 0, "low": 0, "out": 0, "total": 0}
-            , "NARCOTIC": {"ok": 0, "low": 0, "out": 0, "total": 0}
-        }
+        categories = (
+            session.query(MEDICINE_CATEGORY_MODEL)
+            .filter(
+                MEDICINE_CATEGORY_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , MEDICINE_CATEGORY_MODEL.deleted_datetime.is_(None)
+            )
+            .order_by(MEDICINE_CATEGORY_MODEL.record_order)
+            .all()
+        )
+        tab_stats = {c.code: _new_tab_stat() for c in categories}
         low_stock_list     : List[LowStockMedicineItem] = []
         low_stock_count    = 0
         out_of_stock_count = 0
@@ -132,6 +149,7 @@ class DashboardService:
             usable  = med_usable.get(med.id, Decimal("0"))
             min_stk = med.min_stock or 0
 
+            tab_stats.setdefault(tab, _new_tab_stat())
             tab_stats[tab]["total"] += 1
             if usable <= 0:
                 st = "OUT"
@@ -181,6 +199,7 @@ class DashboardService:
         month_start = today.replace(day = 1)
         query_start = min(trend_start, month_start)
 
+        disp_start_utc, disp_end_utc = phnom_penh_cutoff_utc_bounds(query_start, today, "00:00")
         disp_q = (
             session.query(PATIENT_DISPENSING_ITEM_MODEL)
             .join(
@@ -192,8 +211,8 @@ class DashboardService:
                 , joinedload(PATIENT_DISPENSING_ITEM_MODEL.medicine)
             )
             .filter(
-                PATIENT_DISPENSING_MODEL.dispense_date >= query_start
-                , PATIENT_DISPENSING_MODEL.dispense_date <= today
+                PATIENT_DISPENSING_MODEL.dispense_date >= disp_start_utc
+                , PATIENT_DISPENSING_MODEL.dispense_date < disp_end_utc
                 , PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
                 , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
                 , PATIENT_DISPENSING_ITEM_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
@@ -210,9 +229,7 @@ class DashboardService:
 
         trend_map: Dict[date, dict] = {
             trend_start + timedelta(days = i): {
-                "INJECTION"   : Decimal("0")
-                , "TABLET"    : Decimal("0")
-                , "NARCOTIC"  : Decimal("0")
+                **{c.code: Decimal("0") for c in categories}
                 , "admissions": 0
             }
             for i in range(14)
@@ -226,16 +243,17 @@ class DashboardService:
                 continue
             qty = it.quantity or Decimal("0")
             tab = _med_tab(m)
+            d_day = utc_to_phnom_penh_report_date(d.dispense_date)
 
-            if d.dispense_date == today:
+            if d_day == today:
                 usage_qty_today   += qty
                 usage_lines_today += 1
                 patients_today_set.add(str(d.patient_id) if d.patient_id else d.patient_name.strip().lower())
 
-            if d.dispense_date in trend_map:
-                trend_map[d.dispense_date][tab] += qty
+            if d_day in trend_map:
+                trend_map[d_day][tab] = trend_map[d_day].get(tab, Decimal("0")) + qty
 
-            if d.dispense_date >= month_start:
+            if d_day >= month_start:
                 if m.id not in top_map:
                     top_map[m.id] = TopUsedMedicineItem(
                         medicine_id     = m.id
@@ -248,23 +266,26 @@ class DashboardService:
                 top_map[m.id].quantity += qty
 
         # Admissions per day in 14-day window
+        trend_start_utc, trend_end_utc = phnom_penh_day_utc_bounds(trend_start, today)
         recent_patients = (
             patient_q.filter(
-                PATIENT_MODEL.date_in >= trend_start
-                , PATIENT_MODEL.date_in <= today
+                PATIENT_MODEL.date_in >= trend_start_utc
+                , PATIENT_MODEL.date_in <= trend_end_utc
             )
             .all()
         )
         for p in recent_patients:
-            if p.date_in in trend_map:
-                trend_map[p.date_in]["admissions"] += 1
+            p_day = utc_to_phnom_penh_date(p.date_in)
+            if p_day in trend_map:
+                trend_map[p_day]["admissions"] += 1
 
         usage_trend = [
             UsageTrendPoint(
                 day          = day_key
-                , injection  = vals["INJECTION"]
-                , tablet     = vals["TABLET"]
-                , narcotic   = vals["NARCOTIC"]
+                , injection  = vals.get("INJECTION", Decimal("0"))
+                , tablet     = vals.get("TABLET", Decimal("0"))
+                , narcotic   = vals.get("NARCOTIC", Decimal("0"))
+                , by_category = {k: v for k, v in vals.items() if k != "admissions"}
                 , admissions = vals["admissions"]
             )
             for day_key, vals in sorted(trend_map.items())

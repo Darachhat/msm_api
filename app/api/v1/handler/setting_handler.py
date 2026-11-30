@@ -13,12 +13,17 @@ from app.schemas.auth_schema    import UserResponse
 from app.schemas.base_schema    import IResponseBase
 from app.schemas.setting_schema import (
     LoginHistoryResponse
+    , ReportTypeResponse
+    , ReportTypeUpdate
     , RoleCreate
     , RolePermissionInput
     , RolePermissionResponse
     , RoleResponse
     , RoleUpdate
     , ServiceModuleResponse
+    , ShiftCreate
+    , ShiftSettingResponse
+    , ShiftUpdate
     , UserCreateByAdmin
     , UserUpdateByAdmin
 )
@@ -243,3 +248,131 @@ def list_login_history(
         , offset       = offset
     )
     return IResponseBase(data = rows, total = total)
+
+
+# --- Report Types (day cutoff time in UTC+7) ---
+@router.get(
+    "/report-types"
+    , response_model = IResponseBase[List[ReportTypeResponse]]
+    , summary        = "List report types and their day cutoff time (UTC+7)"
+)
+def list_report_types(
+    session        : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.READ)
+    )
+):
+    rows = SettingService.list_report_types(session)
+    return IResponseBase(data = [ReportTypeResponse.model_validate(r) for r in rows])
+
+
+@router.put(
+    "/report-types/all"
+    , response_model = IResponseBase[List[ReportTypeResponse]]
+    , summary        = "Apply one day cutoff time (UTC+7) to all reports"
+)
+def update_all_report_types(
+    payload        : ReportTypeUpdate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
+    )
+):
+    rows = SettingService.update_all_report_types(
+        session
+        , username       = current_user.username
+        , day_start_time = payload.day_start_time
+        , allow_print    = payload.allow_print
+        , allow_excel    = payload.allow_excel
+    )
+    return IResponseBase(data = [ReportTypeResponse.model_validate(r) for r in rows], message = "Report settings updated")
+
+
+@router.put(
+    "/report-types/{code}"
+    , response_model = IResponseBase[ReportTypeResponse]
+    , summary        = "Update settings for one report type"
+)
+def update_report_type(
+    code           : str
+    , payload      : ReportTypeUpdate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
+    )
+):
+    row = SettingService.update_report_type(
+        session
+        , code           = code
+        , username       = current_user.username
+        , day_start_time = payload.day_start_time
+        , allow_print    = payload.allow_print
+        , allow_excel    = payload.allow_excel
+    )
+    return IResponseBase(data = ReportTypeResponse.model_validate(row), message = "Report setting updated")
+
+
+# --- Shifts (base_data.shift) ---
+@router.get(
+    "/shifts"
+    , response_model = IResponseBase[List[ShiftSettingResponse]]
+    , summary        = "List work shifts"
+)
+def list_shifts(
+    include_inactive : bool       = Query(True)
+    , session        : Session    = Depends(getSession)
+    , current_user   : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.READ)
+    )
+):
+    rows = SettingService.list_shifts(session, include_inactive = include_inactive)
+    return IResponseBase(data = rows)
+
+
+@router.post(
+    "/shifts"
+    , response_model = IResponseBase[ShiftSettingResponse]
+    , summary        = "Create work shift"
+)
+def create_shift(
+    payload        : ShiftCreate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.WRITE)
+    )
+):
+    row = SettingService.create_shift(session, payload, current_user.username)
+    return IResponseBase(data = row, message = "Shift created")
+
+
+@router.put(
+    "/shifts/{shift_id}"
+    , response_model = IResponseBase[ShiftSettingResponse]
+    , summary        = "Update work shift"
+)
+def update_shift(
+    shift_id       : UUID
+    , payload      : ShiftUpdate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
+    )
+):
+    row = SettingService.update_shift(session, shift_id, payload, current_user.username)
+    return IResponseBase(data = row, message = "Shift updated")
+
+
+@router.delete(
+    "/shifts/{shift_id}"
+    , response_model = IResponseBase[dict]
+    , summary        = "Delete work shift"
+)
+def delete_shift(
+    shift_id       : UUID
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.DELETE)
+    )
+):
+    result = SettingService.delete_shift(session, shift_id, current_user.username)
+    return IResponseBase(data = result, message = "Shift deleted")

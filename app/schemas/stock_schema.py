@@ -108,9 +108,9 @@ class StockBatchResponse(BaseModel):
 class StockWriteOffCreate(BaseModel):
     batch_id      : UUID
     quantity      : Decimal        = Field(..., gt = 0)
-    movement_type : str            = "EXPIRED"  # EXPIRED | DAMAGED | ADJUSTMENT
-    movement_date : Optional[date] = None
-    note          : Optional[str]  = None
+    movement_type : str                = "EXPIRED"  # EXPIRED | DAMAGED | ADJUSTMENT
+    movement_date : Optional[datetime] = None
+    note          : Optional[str]      = None
 
 
 class StockMovementResponse(BaseModel):
@@ -122,7 +122,7 @@ class StockMovementResponse(BaseModel):
     batch_source     : Optional[str]      = None
     patient_name     : Optional[str]      = None
     movement_type    : str
-    movement_date    : date
+    movement_date    : datetime
     quantity         : Decimal
     note             : Optional[str]      = None
     created_by       : Optional[str]      = None
