@@ -605,15 +605,65 @@ class DispensingService:
 
         old_qty = item.quantity or Decimal("0")
         new_qty = payload.quantity
-        delta   = new_qty - old_qty
         now_utc = utc_now_naive()
+        old_med_name = item.medicine.name if item.medicine else "Medicine"
+        med_changed  = bool(payload.medicine_id and payload.medicine_id != item.medicine_id)
 
-        if delta > 0:
+        if med_changed:
+            new_med = (
+                session.query(MEDICINE_MODEL)
+                .filter(
+                    MEDICINE_MODEL.id == payload.medicine_id
+                    , MEDICINE_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                    , MEDICINE_MODEL.deleted_datetime.is_(None)
+                )
+                .first()
+            )
+            if not new_med:
+                raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "Replacement medicine not found or inactive.")
+
+            # Restore full old medicine movements & ledger
+            old_movements = (
+                session.query(STOCK_MOVEMENT_MODEL)
+                .filter(
+                    STOCK_MOVEMENT_MODEL.dispensing_item_id == item.id
+                    , STOCK_MOVEMENT_MODEL.movement_type == "USAGE"
+                    , STOCK_MOVEMENT_MODEL.deleted_datetime.is_(None)
+                )
+                .with_for_update()
+                .all()
+            )
+            for mv in old_movements:
+                if mv.batch_id:
+                    batch = (
+                        session.query(STOCK_BATCH_MODEL)
+                        .filter(STOCK_BATCH_MODEL.id == mv.batch_id)
+                        .with_for_update()
+                        .first()
+                    )
+                    if batch:
+                        batch.remaining_qty    = (batch.remaining_qty or Decimal("0")) + (mv.quantity or Decimal("0"))
+                        batch.updated_by       = username
+                        batch.updated_datetime = now_utc
+                mv.status_code      = STATUS_CODE_ENUM.DELETED.value
+                mv.deleted_by       = username
+                mv.deleted_datetime = now_utc
+            cls._sync_stock_usage(
+                session           = session
+                , stock_date      = item.dispensing.dispense_date
+                , department_code = item.dispensing.department_code
+                , medicine_id     = item.medicine_id
+                , delta_qty       = -old_qty
+                , username        = username
+            )
+
+            item.medicine_id = new_med.id
+            item.medicine    = new_med
             cls._deduct_fefo(
                 session              = session
                 , department_code    = item.dispensing.department_code
-                , med                = item.medicine
-                , quantity           = delta
+                , med                = new_med
+                , quantity           = new_qty
                 , dispense_date      = item.dispensing.dispense_date
                 , dispensing_item_id = item.id
                 , note               = payload.note if payload.note is not None else item.note
@@ -623,58 +673,79 @@ class DispensingService:
                 session           = session
                 , stock_date      = item.dispensing.dispense_date
                 , department_code = item.dispensing.department_code
-                , medicine_id     = item.medicine_id
-                , delta_qty       = delta
+                , medicine_id     = new_med.id
+                , delta_qty       = new_qty
                 , username        = username
             )
-        elif delta < 0:
-            to_restore = -delta
-            movements  = (
-                session.query(STOCK_MOVEMENT_MODEL)
-                .filter(
-                    STOCK_MOVEMENT_MODEL.dispensing_item_id == item.id
-                    , STOCK_MOVEMENT_MODEL.movement_type == "USAGE"
-                    , STOCK_MOVEMENT_MODEL.deleted_datetime.is_(None)
+        else:
+            delta = new_qty - old_qty
+            if delta > 0:
+                cls._deduct_fefo(
+                    session              = session
+                    , department_code    = item.dispensing.department_code
+                    , med                = item.medicine
+                    , quantity           = delta
+                    , dispense_date      = item.dispensing.dispense_date
+                    , dispensing_item_id = item.id
+                    , note               = payload.note if payload.note is not None else item.note
+                    , username           = username
                 )
-                .order_by(STOCK_MOVEMENT_MODEL.created_datetime.desc())
-                .with_for_update()
-                .all()
-            )
-            for mv in movements:
-                if to_restore <= 0:
-                    break
-                mv_qty = mv.quantity or Decimal("0")
-                give_back = min(mv_qty, to_restore)
-                if give_back <= 0:
-                    continue
-                if mv.batch_id:
-                    batch = (
-                        session.query(STOCK_BATCH_MODEL)
-                        .filter(STOCK_BATCH_MODEL.id == mv.batch_id)
-                        .with_for_update()
-                        .first()
+                cls._sync_stock_usage(
+                    session           = session
+                    , stock_date      = item.dispensing.dispense_date
+                    , department_code = item.dispensing.department_code
+                    , medicine_id     = item.medicine_id
+                    , delta_qty       = delta
+                    , username        = username
+                )
+            elif delta < 0:
+                to_restore = -delta
+                movements  = (
+                    session.query(STOCK_MOVEMENT_MODEL)
+                    .filter(
+                        STOCK_MOVEMENT_MODEL.dispensing_item_id == item.id
+                        , STOCK_MOVEMENT_MODEL.movement_type == "USAGE"
+                        , STOCK_MOVEMENT_MODEL.deleted_datetime.is_(None)
                     )
-                    if batch:
-                        batch.remaining_qty    = (batch.remaining_qty or Decimal("0")) + give_back
-                        batch.updated_by       = username
-                        batch.updated_datetime = now_utc
-                if give_back >= mv_qty:
-                    mv.status_code      = STATUS_CODE_ENUM.DELETED.value
-                    mv.deleted_by       = username
-                    mv.deleted_datetime = now_utc
-                else:
-                    mv.quantity         = mv_qty - give_back
-                    mv.updated_by       = username
-                    mv.updated_datetime = now_utc
-                to_restore -= give_back
-            cls._sync_stock_usage(
-                session           = session
-                , stock_date      = item.dispensing.dispense_date
-                , department_code = item.dispensing.department_code
-                , medicine_id     = item.medicine_id
-                , delta_qty       = delta
-                , username        = username
-            )
+                    .order_by(STOCK_MOVEMENT_MODEL.created_datetime.desc())
+                    .with_for_update()
+                    .all()
+                )
+                for mv in movements:
+                    if to_restore <= 0:
+                        break
+                    mv_qty = mv.quantity or Decimal("0")
+                    give_back = min(mv_qty, to_restore)
+                    if give_back <= 0:
+                        continue
+                    if mv.batch_id:
+                        batch = (
+                            session.query(STOCK_BATCH_MODEL)
+                            .filter(STOCK_BATCH_MODEL.id == mv.batch_id)
+                            .with_for_update()
+                            .first()
+                        )
+                        if batch:
+                            batch.remaining_qty    = (batch.remaining_qty or Decimal("0")) + give_back
+                            batch.updated_by       = username
+                            batch.updated_datetime = now_utc
+                    if give_back >= mv_qty:
+                        mv.status_code      = STATUS_CODE_ENUM.DELETED.value
+                        mv.deleted_by       = username
+                        mv.deleted_datetime = now_utc
+                    else:
+                        mv.quantity         = mv_qty - give_back
+                        mv.updated_by       = username
+                        mv.updated_datetime = now_utc
+                    to_restore -= give_back
+                cls._sync_stock_usage(
+                    session           = session
+                    , stock_date      = item.dispensing.dispense_date
+                    , department_code = item.dispensing.department_code
+                    , medicine_id     = item.medicine_id
+                    , delta_qty       = delta
+                    , username        = username
+                )
 
         item.quantity         = new_qty
         if payload.note is not None:
@@ -682,12 +753,51 @@ class DispensingService:
         item.updated_by       = username
         item.updated_datetime = now_utc
 
+        if payload.shift_code is not None:
+            sc = payload.shift_code.strip().upper() or None
+            if sc:
+                shift = (
+                    session.query(SHIFT_MODEL.id)
+                    .filter(
+                        SHIFT_MODEL.code == sc
+                        , SHIFT_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                        , SHIFT_MODEL.deleted_datetime.is_(None)
+                    )
+                    .first()
+                )
+                if not shift:
+                    raise HTTPException(
+                        status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                        , detail    = "Shift not found or inactive."
+                    )
+            item.dispensing.shift_code       = sc
+            item.dispensing.updated_by       = username
+            item.dispensing.updated_datetime = now_utc
+
+        if payload.payment_code is not None:
+            item.dispensing.payment_code     = payload.payment_code.strip().upper() or None
+            item.dispensing.updated_by       = username
+            item.dispensing.updated_datetime = now_utc
+
+        if payload.doctor_name is not None:
+            item.dispensing.doctor_name      = payload.doctor_name.strip() or None
+            item.dispensing.updated_by       = username
+            item.dispensing.updated_datetime = now_utc
+
+        if item.medicine and item.medicine.is_narcotic and not (item.dispensing.doctor_name or "").strip():
+            raise HTTPException(
+                status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                , detail    = "Doctor name is required when dispensing narcotic medicines."
+            )
+
         if item.dispensing.is_auto_assigned and not item.dispensing.auto_confirmed:
             item.dispensing.auto_confirmed   = True
             item.dispensing.updated_by       = username
             item.dispensing.updated_datetime = now_utc
 
         med_label = item.medicine.name if item.medicine else "Medicine"
+        msg_en    = f"Changed from {old_med_name} ({old_qty}) to {med_label} ({new_qty})" if med_changed else f"Quantity changed from {old_qty} to {new_qty}"
+        msg_kh    = f"បានប្តូរពី {old_med_name} ({old_qty}) ទៅ {med_label} ({new_qty})" if med_changed else f"បានកែប្រែចំនួនពី {old_qty} ទៅ {new_qty}"
         NotificationService.log(
             session
             , action         = "UPDATE"
@@ -695,8 +805,8 @@ class DispensingService:
             , entity_id      = item.id
             , title          = f"Updated usage: {med_label} ({item.dispensing.patient_name})"
             , title_kh       = f"បានកែប្រែការប្រើប្រាស់៖ {med_label} ({item.dispensing.patient_name})"
-            , message        = f"Quantity changed from {old_qty} to {new_qty}"
-            , message_kh     = f"បានកែប្រែចំនួនពី {old_qty} ទៅ {new_qty}"
+            , message        = msg_en
+            , message_kh     = msg_kh
             , actor_username = username
         )
         session.commit()
@@ -769,14 +879,22 @@ class DispensingService:
         On a new day, copy yesterday's dispensing for active non-discharged patients
         (date_out IS NULL) who do not yet have any dispensing record today.
         """
-        day_start      = cls._day_start_time(session)
-        today_d        = target_date or utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
-        yesterday_d    = today_d - timedelta(days=1)
-        t_start, t_end = phnom_penh_cutoff_utc_bounds(today_d, today_d, day_start)
-        y_start, y_end = phnom_penh_cutoff_utc_bounds(yesterday_d, yesterday_d, day_start)
+    @classmethod
+    def _auto_assign_for_day(
+        cls
+        , session         : Session
+        , day_d           : date
+        , today_d         : date
+        , day_start       : str
+        , username        : str
+        , department_code : Optional[str] = None
+    ) -> Tuple[int, set, list]:
+        """Auto-assign one report day (`day_d`) from `day_d - 1` for active non-discharged patients."""
+        prev_d         = day_d - timedelta(days=1)
+        t_start, t_end = phnom_penh_cutoff_utc_bounds(day_d, day_d, day_start)
+        y_start, y_end = phnom_penh_cutoff_utc_bounds(prev_d, prev_d, day_start)
 
-        # Patients who already have any active dispensing today
-        today_patient_ids = {
+        day_patient_ids = {
             row[0]
             for row in session.query(PATIENT_DISPENSING_MODEL.patient_id)
             .filter(
@@ -790,20 +908,19 @@ class DispensingService:
             .all()
         }
 
-        # Active non-discharged patients
         active_patients = (
             session.query(PATIENT_MODEL)
             .filter(
                 PATIENT_MODEL.date_out.is_(None)
                 , PATIENT_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
                 , PATIENT_MODEL.deleted_datetime.is_(None)
+                , PATIENT_MODEL.date_in < t_end
             )
             .all()
         )
-        eligible_ids = [p.id for p in active_patients if p.id not in today_patient_ids]
+        eligible_ids = [p.id for p in active_patients if p.id not in day_patient_ids]
         if not eligible_ids:
-            status_info = cls.auto_assign_status(session, today_d, department_code)
-            return {"target_date": str(today_d), "created_count": 0, "patient_count": 0, "skipped": [], **status_info}
+            return 0, set(), []
 
         y_query = (
             session.query(PATIENT_DISPENSING_MODEL)
@@ -819,20 +936,19 @@ class DispensingService:
         )
         if department_code:
             y_query = y_query.filter(PATIENT_DISPENSING_MODEL.department_code == department_code)
-        yesterday_records = y_query.all()
+        prev_records = y_query.all()
 
-        now_utc       = utc_now_naive()
-        today_stock_d = date.today()
-        created_count = 0
+        dispense_dt      = utc_now_naive() if day_d == today_d else (t_start + timedelta(minutes=1))
+        today_stock_d    = date.today()
+        created_count    = 0
         touched_patients = set()
-        skipped       = []
+        skipped          = []
 
-        for src in yesterday_records:
-            active_items = [it for it in src.items if it.deleted_datetime.is_(None) and it.status_code == STATUS_CODE_ENUM.ACTIVE.value]
+        for src in prev_records:
+            active_items = [it for it in src.items if it.deleted_datetime is None and it.status_code == STATUS_CODE_ENUM.ACTIVE.value]
             if not active_items:
                 continue
 
-            # Pre-check usable stock per item so partial/insufficient items don't fail the whole batch
             usable_items = []
             for it in active_items:
                 med = it.medicine
@@ -855,6 +971,7 @@ class DispensingService:
                 ) or Decimal("0")
                 if avail < (it.quantity or Decimal("0")):
                     skipped.append({
+                        "date": str(day_d),
                         "patient_name": src.patient_name,
                         "medicine_name": med.name,
                         "reason": f"Insufficient stock (available: {avail}, needed: {it.quantity})",
@@ -867,7 +984,7 @@ class DispensingService:
 
             new_rec = PATIENT_DISPENSING_MODEL(
                 patient_id             = src.patient_id
-                , dispense_date        = now_utc
+                , dispense_date        = dispense_dt
                 , department_code      = src.department_code
                 , category_code        = usable_items[0][1].category_code
                 , patient_name         = src.patient_name
@@ -902,14 +1019,14 @@ class DispensingService:
                     , department_code    = src.department_code
                     , med                = med
                     , quantity           = it.quantity
-                    , dispense_date      = now_utc
+                    , dispense_date      = dispense_dt
                     , dispensing_item_id = new_line.id
                     , note               = new_line.note
                     , username           = username
                 )
                 cls._sync_stock_usage(
                     session           = session
-                    , stock_date      = now_utc
+                    , stock_date      = dispense_dt
                     , department_code = src.department_code
                     , medicine_id     = med.id
                     , delta_qty       = it.quantity
@@ -920,24 +1037,105 @@ class DispensingService:
             if src.patient_id:
                 touched_patients.add(src.patient_id)
 
-        if created_count > 0:
+        session.flush()
+        return created_count, touched_patients, skipped
+
+
+    @classmethod
+    def auto_assign_daily_usage(
+        cls
+        , session         : Session
+        , username        : str
+        , target_date     : Optional[date] = None
+        , department_code : Optional[str]  = None
+    ) -> dict:
+        """
+        On a new day (or after missed days), backfill and auto-assign daily usage for active
+        non-discharged patients (date_out IS NULL) from their previous day's usage.
+        """
+        day_start      = cls._day_start_time(session)
+        today_d        = target_date or utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
+        lookback_start = today_d - timedelta(days=30)
+        lb_utc, t_end  = phnom_penh_cutoff_utc_bounds(lookback_start, today_d, day_start)
+
+        earliest_dt = (
+            session.query(func.min(PATIENT_DISPENSING_MODEL.dispense_date))
+            .join(PATIENT_MODEL, PATIENT_DISPENSING_MODEL.patient_id == PATIENT_MODEL.id)
+            .filter(
+                PATIENT_MODEL.date_out.is_(None)
+                , PATIENT_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , PATIENT_MODEL.deleted_datetime.is_(None)
+                , PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
+                , PATIENT_DISPENSING_MODEL.dispense_date >= lb_utc
+                , PATIENT_DISPENSING_MODEL.dispense_date < t_end
+            )
+            .scalar()
+        )
+        start_d = (
+            utc_to_phnom_penh_report_date(earliest_dt, day_start) + timedelta(days=1)
+            if earliest_dt
+            else today_d
+        )
+        if start_d > today_d:
+            start_d = today_d
+
+        total_created    = 0
+        touched_patients = set()
+        all_skipped      = []
+        assigned_days    = []
+
+        cur_d = start_d
+        while cur_d <= today_d:
+            c, pts, sk = cls._auto_assign_for_day(
+                session           = session
+                , day_d           = cur_d
+                , today_d         = today_d
+                , day_start       = day_start
+                , username        = username
+                , department_code = department_code
+            )
+            if c > 0:
+                total_created += c
+                touched_patients.update(pts)
+                assigned_days.append(str(cur_d))
+            all_skipped.extend(sk)
+            cur_d += timedelta(days=1)
+
+        if total_created > 0:
+            date_span = f"{assigned_days[0]} → {assigned_days[-1]}" if len(assigned_days) > 1 else str(today_d)
             NotificationService.log(
                 session
                 , action         = "AUTO_ASSIGN"
                 , entity_type    = "DISPENSING"
                 , title          = f"Auto-assigned usage for {len(touched_patients)} patient(s)"
                 , title_kh       = f"បានកត់ត្រាការប្រើប្រាស់ស្វ័យប្រវត្តិសម្រាប់អ្នកជំងឺ {len(touched_patients)} នាក់"
-                , message        = f"{created_count} medicine item(s) copied from yesterday for {today_d}"
-                , message_kh     = f"បានចម្លងឱសថ {created_count} មុខពីថ្ងៃម្សិលមិញសម្រាប់ថ្ងៃ {today_d}"
+                , message        = f"{total_created} medicine item(s) assigned for {date_span}"
+                , message_kh     = f"បានចម្លងឱសថ {total_created} មុខសម្រាប់ថ្ងៃ {date_span}"
                 , actor_username = username
             )
+        if all_skipped:
+            today_start_utc, _ = phnom_penh_cutoff_utc_bounds(today_d, today_d, day_start)
+            if not NotificationService.has_recent(session, "OUT_OF_STOCK", today_start_utc):
+                preview_meds = ", ".join(dict.fromkeys(s["medicine_name"] for s in all_skipped[:4]))
+                NotificationService.log(
+                    session
+                    , action         = "OUT_OF_STOCK"
+                    , entity_type    = "DISPENSING"
+                    , title          = f"Auto-assign skipped {len(all_skipped)} out-of-stock item(s)"
+                    , title_kh       = f"រំលងការកត់ត្រាស្វ័យប្រវត្តិ {len(all_skipped)} មុខដោយសារអស់ស្តុក"
+                    , message        = preview_meds
+                    , message_kh     = preview_meds
+                    , actor_username = username
+                )
         session.commit()
         status_info = cls.auto_assign_status(session, today_d, department_code)
         return {
             "target_date": str(today_d),
-            "created_count": created_count,
+            "assigned_days": assigned_days,
+            "created_count": total_created,
             "patient_count": len(touched_patients),
-            "skipped": skipped,
+            "skipped": all_skipped,
             **status_info,
         }
 

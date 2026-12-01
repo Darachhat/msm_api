@@ -150,8 +150,12 @@ class DispensingResponse(BaseModel):
 
 
 class DispensingItemUpdate(BaseModel):
-    quantity : Decimal       = Field(..., gt = 0, le = 999999)
-    note     : Optional[str] = None
+    medicine_id  : Optional[UUID] = None
+    quantity     : Decimal        = Field(..., gt = 0, le = 999999)
+    shift_code   : Optional[str]  = Field(None, max_length = 20)
+    payment_code : Optional[str]  = Field(None, max_length = 20)
+    doctor_name  : Optional[str]  = Field(None, max_length = 255)
+    note         : Optional[str]  = None
 
 
 class AutoAssignConfirmRequest(BaseModel):

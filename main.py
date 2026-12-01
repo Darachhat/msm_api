@@ -1,3 +1,4 @@
+import asyncio
 import traceback
 from contextlib import asynccontextmanager
 from typing     import AsyncGenerator
@@ -10,14 +11,38 @@ from fastapi.responses       import JSONResponse
 from sqlalchemy              import text
 from starlette.exceptions    import HTTPException as StarletteHTTPException
 
-from app.api.v1.router     import router as v1_router
-from app.core.config       import settings
-from app.core.db           import engine
-from app.core.httpx_client import create_httpx_client, set_global_httpx_client
-from app.core.log          import logger
-from app.middleware        import AuthMiddleware, LogMiddleware, TraceMiddleware
+from app.api.v1.router              import router as v1_router
+from app.core.config                import settings
+from app.core.db                    import engine, getStaticSession
+from app.core.httpx_client          import create_httpx_client, set_global_httpx_client
+from app.core.log                   import logger
+from app.middleware                 import AuthMiddleware, LogMiddleware, TraceMiddleware
+from app.services.dispensing_service import DispensingService
 
 process_id = uuid4()
+
+
+def _run_auto_assign_once() -> None:
+    session = getStaticSession()
+    try:
+        res = DispensingService.auto_assign_daily_usage(session, username = "SYSTEM")
+        if res.get("created_count", 0) > 0:
+            logger.info(
+                "Background auto-assign completed"
+                , f"created_count: {res['created_count']}"
+                , f"patient_count: {res['patient_count']}"
+                , f"days: {res.get('assigned_days')}"
+            )
+    except Exception:
+        logger.error(f"Background auto-assign error\n{traceback.format_exc()}")
+    finally:
+        session.close()
+
+
+async def _auto_assign_scheduler() -> None:
+    while True:
+        await asyncio.to_thread(_run_auto_assign_once)
+        await asyncio.sleep(900)  # check every 15 minutes
 
 
 @asynccontextmanager
@@ -33,10 +58,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     httpx_client           = create_httpx_client()
     app.state.httpx_client = httpx_client
     set_global_httpx_client(httpx_client)
+    auto_assign_task       = asyncio.create_task(_auto_assign_scheduler())
 
     try:
         yield
     finally:
+        auto_assign_task.cancel()
+        try:
+            await auto_assign_task
+        except asyncio.CancelledError:
+            pass
         set_global_httpx_client(None)
         app.state.httpx_client = None
         try:

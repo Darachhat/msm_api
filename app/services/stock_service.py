@@ -345,7 +345,7 @@ class StockService:
             session
             , action         = "ADD"
             , entity_type    = "STOCK"
-            , entity_id      = batch.id
+            , entity_id      = med.id
             , title          = f"Added stock: {med.name}"
             , title_kh       = f"បានបញ្ចូលស្តុក៖ {med.name}"
             , message        = f"+{batch.total_qty}"
@@ -401,11 +401,12 @@ class StockService:
             created.append(batch)
 
         if created:
+            med_ids = {b.medicine_id for b in created}
             NotificationService.log(
                 session
                 , action         = "ADD"
                 , entity_type    = "STOCK"
-                , title          = f"Added stock ({len(created)} batch(es))"
+                , entity_id      = next(iter(med_ids)) if len(med_ids) == 1 else None
                 , title_kh       = f"បានបញ្ចូលស្តុកឱសថ ({len(created)} ឡូត៍)"
                 , message        = ", ".join(f"{b.medicine.name}: +{b.total_qty}" for b in created[:3] if b.medicine)
                 , message_kh     = ", ".join(f"{b.medicine.name}: +{b.total_qty}" for b in created[:3] if b.medicine)
@@ -498,7 +499,7 @@ class StockService:
             session
             , action         = "UPDATE"
             , entity_type    = "STOCK"
-            , entity_id      = batch.id
+            , entity_id      = batch.medicine_id
             , title          = f"Updated stock batch: {med_name}"
             , title_kh       = f"បានកែប្រែឡូត៍ស្តុក៖ {med_name}"
             , message        = f"Total: {batch.total_qty}, Remaining: {batch.remaining_qty}"
@@ -550,7 +551,7 @@ class StockService:
             session
             , action         = "DELETE"
             , entity_type    = "STOCK"
-            , entity_id      = batch.id
+            , entity_id      = batch.medicine_id
             , title          = f"Deleted stock batch ({batch.batch_no or 'No batch'})"
             , title_kh       = f"បានលុបឡូត៍ស្តុក ({batch.batch_no or 'គ្មានលេខឡូត៍'})"
             , message        = f"Qty: {batch.total_qty}"

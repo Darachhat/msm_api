@@ -62,6 +62,18 @@ class NotificationService:
         return rows, total, unread_count
 
     @staticmethod
+    def has_recent(session: Session, action: str, since_utc) -> bool:
+        return (
+            session.query(NOTIFICATION_MODEL.id)
+            .filter(
+                NOTIFICATION_MODEL.action == action
+                , NOTIFICATION_MODEL.created_datetime >= since_utc
+            )
+            .first()
+            is not None
+        )
+
+    @staticmethod
     def mark_read(session: Session, notification_id: UUID) -> None:
         row = session.query(NOTIFICATION_MODEL).filter(NOTIFICATION_MODEL.id == notification_id).first()
         if row and not row.is_read:
