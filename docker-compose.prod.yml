@@ -14,6 +14,7 @@ services:
     restart: unless-stopped
     depends_on: [api]
     ports:
-      - "127.0.0.1:5010:80"   # reverse proxy (HTTPS) goes in front of this
+      - "18457:80"   # public test port; later bind 127.0.0.1 behind HTTPS proxy
 volumes:
   msm_logs:
+
