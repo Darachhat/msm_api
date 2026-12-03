@@ -440,7 +440,7 @@ class StockService:
                 STOCK_BATCH_MODEL.id == batch_id
                 , STOCK_BATCH_MODEL.deleted_datetime.is_(None)
             )
-            .with_for_update()
+            .with_for_update(of=STOCK_BATCH_MODEL)
             .first()
         )
         if not batch:

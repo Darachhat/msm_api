@@ -489,7 +489,7 @@ class DispensingService:
                 PATIENT_DISPENSING_ITEM_MODEL.id == item_id
                 , PATIENT_DISPENSING_ITEM_MODEL.deleted_datetime.is_(None)
             )
-            .with_for_update()
+            .with_for_update(of=PATIENT_DISPENSING_ITEM_MODEL)
             .first()
         )
         if not item:
@@ -597,7 +597,7 @@ class DispensingService:
                 PATIENT_DISPENSING_ITEM_MODEL.id == item_id
                 , PATIENT_DISPENSING_ITEM_MODEL.deleted_datetime.is_(None)
             )
-            .with_for_update()
+            .with_for_update(of=PATIENT_DISPENSING_ITEM_MODEL)
             .first()
         )
         if not item or not item.dispensing:
