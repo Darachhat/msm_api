@@ -8,14 +8,10 @@ services:
     restart: unless-stopped
     env_file: .env
     volumes:
-      - msm_logs:/workspace/logs
+      - ./logs:/workspace/logs
   front:
     build: ../front
     restart: unless-stopped
     depends_on: [api]
     ports:
       - "127.0.0.1:18457:80"   # host nginx proxies to this
-volumes:
-  msm_logs:
-
-
