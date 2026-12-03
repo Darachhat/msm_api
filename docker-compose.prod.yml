@@ -14,7 +14,8 @@ services:
     restart: unless-stopped
     depends_on: [api]
     ports:
-      - "18457:80"   # public test port; later bind 127.0.0.1 behind HTTPS proxy
+      - "127.0.0.1:18457:80"   # host nginx proxies to this
 volumes:
   msm_logs:
+
 
