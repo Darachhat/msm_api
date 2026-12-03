@@ -1,0 +1,19 @@
+name: msm
+# Production. DB is external (DB_HOST in .env). Expected layout on the VPS:
+#   /var/www/medicines/api   <- this repo (compose is run from here)
+#   /var/www/medicines/front <- msm_front repo
+services:
+  api:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - msm_logs:/workspace/logs
+  front:
+    build: ../front
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "127.0.0.1:5010:80"   # reverse proxy (HTTPS) goes in front of this
+volumes:
+  msm_logs:
