@@ -36,12 +36,19 @@ jobs:
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ vars.SERVER_IP || secrets.SERVER_IP }}
-          username: ${{ vars.SERVERUSER || vars.SERVER_USER || secrets.SERVER_USER }}
+          username: ${{ vars.SERVERUSER || vars.SERVER_USER || secrets.SERVERUSER || secrets.SERVER_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
             set -e
             cd /var/www/medicines/api
             git pull origin main
-            cd /var/www/medicines
-            docker compose -f docker-compose.prod.yml up -d --build api
+            if [ -f /var/www/medicines/docker-compose.prod.yml ]; then
+              cd /var/www/medicines && docker compose -f docker-compose.prod.yml up -d --build api
+            elif [ -f /var/www/medicines/docker-compose.yml ]; then
+              cd /var/www/medicines && docker compose -f docker-compose.yml up -d --build api
+            elif [ -f /var/www/medicines/compose.yml ]; then
+              cd /var/www/medicines && docker compose -f compose.yml up -d --build api
+            else
+              cd /var/www/medicines/api && docker compose -f docker-compose.prod.yml up -d --build api
+            fi
             docker image prune -f
