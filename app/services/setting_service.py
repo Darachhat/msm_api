@@ -8,7 +8,7 @@ from sqlalchemy     import func
 from sqlalchemy.orm import Session
 
 from app.core.constants         import utc_now_naive
-from app.core.enum              import ROLE_CODE_ENUM, STATUS_CODE_ENUM
+from app.core.enum              import STATUS_CODE_ENUM, is_admin_role
 from app.core.log               import logger
 from app.core.security          import hash_password
 from app.models.base_data_model import REPORT_TYPE_MODEL, ROLE_MODEL, SHIFT_MODEL
@@ -322,10 +322,10 @@ class SettingService:
                 status_code = status.HTTP_404_NOT_FOUND
                 , detail    = f"Role '{role_code}' not found."
             )
-        if role.code == ROLE_CODE_ENUM.ADMIN.value:
+        if is_admin_role(role.code):
             raise HTTPException(
                 status_code = status.HTTP_400_BAD_REQUEST
-                , detail    = "System ADMIN role cannot be modified."
+                , detail    = f"System {role.code} role cannot be modified."
             )
 
         updates = payload.model_dump(exclude_unset = True, exclude = {"permissions"})
@@ -373,10 +373,10 @@ class SettingService:
                 status_code = status.HTTP_404_NOT_FOUND
                 , detail    = f"Role '{role_code}' not found."
             )
-        if role.code == ROLE_CODE_ENUM.ADMIN.value:
+        if is_admin_role(role.code):
             raise HTTPException(
                 status_code = status.HTTP_400_BAD_REQUEST
-                , detail    = "System ADMIN role cannot be deleted."
+                , detail    = f"System {role.code} role cannot be deleted."
             )
 
         assigned = (

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps.auth_deps      import get_current_user, require_permission
 from app.core.db                 import getSession
-from app.core.enum               import PERMISSION_ACTION_ENUM, SERVICE_MODULE_ENUM
+from app.core.enum               import PERMISSION_ACTION_ENUM, SERVICE_MODULE_ENUM, is_admin_role
 from app.models.data_model       import USER_MODEL
 from app.schemas.base_schema     import IResponseBase
 from app.schemas.medicine_schema import (
@@ -193,7 +193,7 @@ def list_medicines(
     , session       : Session        = Depends(getSession)
     , current_user  : USER_MODEL     = Depends(get_current_user)
 ):
-    effective_dept = None if current_user.role_code == "ADMIN" else current_user.department_code
+    effective_dept = None if is_admin_role(current_user.role_code) else current_user.department_code
     rows = MedicineService.list_medicines(
         session           = session
         , category_code   = category_code

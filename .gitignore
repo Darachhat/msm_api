@@ -83,3 +83,6 @@ tempCodeRunnerFile.py
 # Logs
 logs/
 *.log
+
+# Migrations
+migrations/

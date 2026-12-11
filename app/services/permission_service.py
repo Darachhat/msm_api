@@ -5,7 +5,7 @@ from uuid     import UUID
 from fastapi        import HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.core.enum              import PERMISSION_ACTION_ENUM, ROLE_CODE_ENUM, STATUS_CODE_ENUM
+from app.core.enum              import PERMISSION_ACTION_ENUM, STATUS_CODE_ENUM, is_admin_role
 from app.core.log               import logger
 from app.models.base_data_model import ROLE_MODEL, ROLE_PERMISSION_MODEL, SERVICE_MODULE_MODEL
 from app.models.data_model      import USER_MODEL
@@ -44,7 +44,7 @@ class PermissionService:
     @classmethod
     def get_effective_permissions_map(cls, session: Session, role_code: str) -> Dict[str, List[str]]:
         """Return a mapping of service_code -> list of allowed action names for a role."""
-        if role_code == ROLE_CODE_ENUM.ADMIN.value:
+        if is_admin_role(role_code):
             all_actions = [action.value for action in PERMISSION_ACTION_ENUM]
             return {service.code: list(all_actions) for service in cls.list_services(session)}
 
@@ -142,7 +142,7 @@ class PermissionService:
         , service_code : str
         , action       : PERMISSION_ACTION_ENUM
     ) -> bool:
-        if role_code == ROLE_CODE_ENUM.ADMIN.value:
+        if is_admin_role(role_code):
             return True
 
         perm = (
@@ -175,7 +175,7 @@ class PermissionService:
         , target_department_code : Optional[str]
     ) -> None:
         """Resource-level guard: restrict non-ADMIN users to their assigned department_code."""
-        if current_user.role_code == ROLE_CODE_ENUM.ADMIN.value:
+        if is_admin_role(current_user.role_code):
             return
         if not target_department_code:
             return
@@ -199,7 +199,7 @@ class PermissionService:
         , owner_username : Optional[str]  = None
     ) -> None:
         """Resource-level guard: allow ADMIN or the resource owner (by user_id or username)."""
-        if current_user.role_code == ROLE_CODE_ENUM.ADMIN.value:
+        if is_admin_role(current_user.role_code):
             return
         if owner_user_id is not None and current_user.id == owner_user_id:
             return

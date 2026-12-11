@@ -32,6 +32,7 @@ def main() -> None:
     parser.add_argument("--full-name", dest = "full_name", type = str, default = "Administrator", help = "Full name")
     parser.add_argument("--email", type = str, default = None, help = "Optional email")
     parser.add_argument("--department", type = str, default = "SURGICAL_ICU", help = "Department code")
+    parser.add_argument("--role", type = str, choices = [ROLE_CODE_ENUM.ADMIN.value, ROLE_CODE_ENUM.SUPER_ADMIN.value], default = ROLE_CODE_ENUM.ADMIN.value, help = "Admin role code (ADMIN or SUPER_ADMIN)")
     args = parser.parse_args()
 
     username = args.username.strip().lower()
@@ -52,7 +53,7 @@ def main() -> None:
         user = session.query(USER_MODEL).filter(USER_MODEL.username == username).first()
         if user:
             user.password_hash    = hash_password(password)
-            user.role_code        = ROLE_CODE_ENUM.ADMIN.value
+            user.role_code        = args.role
             user.is_active        = True
             user.status_code      = STATUS_CODE_ENUM.ACTIVE.value
             user.deleted_datetime = None
@@ -60,14 +61,14 @@ def main() -> None:
             user.updated_by       = "CLI"
             user.updated_datetime = utc_now_naive()
             session.commit()
-            print(f"Updated existing ADMIN user '{username}' (id={user.id}).")
+            print(f"Updated existing {args.role} user '{username}' (id={user.id}).")
         else:
             user = USER_MODEL(
                 username          = username
                 , email           = args.email
                 , full_name       = args.full_name
                 , password_hash   = hash_password(password)
-                , role_code       = ROLE_CODE_ENUM.ADMIN.value
+                , role_code       = args.role
                 , department_code = args.department
                 , is_active       = True
                 , token_version   = 0
@@ -77,7 +78,7 @@ def main() -> None:
             session.add(user)
             session.commit()
             session.refresh(user)
-            print(f"Created ADMIN user '{username}' (id={user.id}).")
+            print(f"Created {args.role} user '{username}' (id={user.id}).")
     finally:
         session.close()
 

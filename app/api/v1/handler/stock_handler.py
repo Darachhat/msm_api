@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps.auth_deps          import require_permission, require_resource_permission
 from app.core.db                     import getSession
-from app.core.enum                   import PERMISSION_ACTION_ENUM, SERVICE_MODULE_ENUM
+from app.core.enum                   import PERMISSION_ACTION_ENUM, SERVICE_MODULE_ENUM, is_admin_role
 from app.models.data_model           import USER_MODEL
 from app.schemas.base_schema         import IResponseBase
 from app.schemas.stock_schema        import (
@@ -65,7 +65,7 @@ def list_stock(
     )
 ):
     effective_dept = department_code or (
-        None if current_user.role_code == "ADMIN" else current_user.department_code
+        None if is_admin_role(current_user.role_code) else current_user.department_code
     )
     res = StockService.list_stock(
         session           = session
@@ -179,7 +179,7 @@ def list_stock_batches(
     )
 ):
     effective_dept = department_code or (
-        None if current_user.role_code == "ADMIN" else current_user.department_code
+        None if is_admin_role(current_user.role_code) else current_user.department_code
     )
     rows, total = StockService.list_stock_batches(
         session                = session
@@ -247,7 +247,7 @@ def list_movements(
     )
 ):
     effective_dept = department_code or (
-        None if current_user.role_code == "ADMIN" else current_user.department_code
+        None if is_admin_role(current_user.role_code) else current_user.department_code
     )
     rows = StockService.list_movements(
         session           = session

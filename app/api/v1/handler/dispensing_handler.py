@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps.auth_deps          import get_current_user, require_permission, require_resource_permission
 from app.core.db                     import getSession
-from app.core.enum                   import PERMISSION_ACTION_ENUM, SERVICE_MODULE_ENUM
+from app.core.enum                   import PERMISSION_ACTION_ENUM, SERVICE_MODULE_ENUM, is_admin_role
 from app.models.data_model           import USER_MODEL
 from app.schemas.base_schema         import IResponseBase
 from app.schemas.dispensing_schema   import (
@@ -61,7 +61,7 @@ def list_dispensing_items(
     )
 ):
     effective_dept = department_code or (
-        None if current_user.role_code == "ADMIN" else current_user.department_code
+        None if is_admin_role(current_user.role_code) else current_user.department_code
     )
     rows, total = DispensingService.list_items(
         session           = session
@@ -129,7 +129,7 @@ def auto_assign_status(
         require_resource_permission(SERVICE_MODULE_ENUM.DISPENSING.value, PERMISSION_ACTION_ENUM.READ)
     )
 ):
-    effective_dept = department_code or (None if current_user.role_code == "ADMIN" else current_user.department_code)
+    effective_dept = department_code or (None if is_admin_role(current_user.role_code) else current_user.department_code)
     return IResponseBase(data = DispensingService.auto_assign_status(session, target_date, effective_dept))
 
 
@@ -146,7 +146,7 @@ def auto_assign_daily_usage(
         require_permission(SERVICE_MODULE_ENUM.DISPENSING.value, PERMISSION_ACTION_ENUM.WRITE)
     )
 ):
-    effective_dept = department_code or (None if current_user.role_code == "ADMIN" else current_user.department_code)
+    effective_dept = department_code or (None if is_admin_role(current_user.role_code) else current_user.department_code)
     res = DispensingService.auto_assign_daily_usage(session, current_user.username, target_date, effective_dept)
     return IResponseBase(data = res, message = "Auto-assign completed")
 
@@ -164,7 +164,7 @@ def confirm_auto_assigned(
         require_permission(SERVICE_MODULE_ENUM.DISPENSING.value, PERMISSION_ACTION_ENUM.UPDATE)
     )
 ):
-    effective_dept = department_code or (None if current_user.role_code == "ADMIN" else current_user.department_code)
+    effective_dept = department_code or (None if is_admin_role(current_user.role_code) else current_user.department_code)
     res = DispensingService.confirm_auto_assigned(
         session
         , username        = current_user.username
@@ -233,7 +233,7 @@ def list_dispensing(
     )
 ):
     effective_dept = department_code or (
-        None if current_user.role_code == "ADMIN" else current_user.department_code
+        None if is_admin_role(current_user.role_code) else current_user.department_code
     )
     res = DispensingService.list_dispensing(
         session           = session

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.api.deps.auth_deps          import get_current_user, is_mobile_client, require_csrf_if_web, require_roles
 from app.core.config                 import settings
 from app.core.db                     import getSession
-from app.core.enum                   import ROLE_CODE_ENUM
+from app.core.enum                   import ADMIN_ROLE_CODES
 from app.models.data_model           import USER_MODEL
 from app.schemas.auth_schema         import (
     AccessTokenResponse
@@ -85,7 +85,7 @@ def _extract_refresh_token(request: Request, body: Optional[RefreshTokenBody]) -
 def register(
     payload        : RegisterRequest
     , request      : Request
-    , current_user : USER_MODEL = Depends(require_roles([ROLE_CODE_ENUM.ADMIN.value]))
+    , current_user : USER_MODEL = Depends(require_roles(list(ADMIN_ROLE_CODES)))
     , session      : Session    = Depends(getSession)
 ):
     ip_address = request.client.host if request.client else None

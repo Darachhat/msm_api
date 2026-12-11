@@ -15,10 +15,18 @@ class STATUS_CODE_ENUM(str, Enum):
 
 
 class ROLE_CODE_ENUM(str, Enum):
-    ADMIN      = "ADMIN"
-    PHARMACIST = "PHARMACIST"
-    NURSE      = "NURSE"
-    VIEWER     = "VIEWER"
+    SUPER_ADMIN = "SUPER_ADMIN"
+    ADMIN       = "ADMIN"
+    PHARMACIST  = "PHARMACIST"
+    NURSE       = "NURSE"
+    VIEWER      = "VIEWER"
+
+
+ADMIN_ROLE_CODES = frozenset({ROLE_CODE_ENUM.SUPER_ADMIN.value, ROLE_CODE_ENUM.ADMIN.value})
+
+
+def is_admin_role(role_code: str | None) -> bool:
+    return role_code in ADMIN_ROLE_CODES
 
 
 class SERVICE_MODULE_ENUM(str, Enum):

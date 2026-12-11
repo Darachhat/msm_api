@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps.auth_deps            import get_auth_context, require_permission, require_resource_permission
 from app.core.db                       import getSession
-from app.core.enum                     import PERMISSION_ACTION_ENUM, SERVICE_MODULE_ENUM
+from app.core.enum                     import PERMISSION_ACTION_ENUM, SERVICE_MODULE_ENUM, is_admin_role
 from app.middleware.types              import AuthContext
 from app.models.data_model             import USER_MODEL
 from app.schemas.base_schema           import IResponseBase
@@ -60,7 +60,7 @@ def get_stock_summary_report(
     )
 ):
     effective_dept = department_code or (
-        None if current_user.role_code == "ADMIN" else current_user.department_code
+        None if is_admin_role(current_user.role_code) else current_user.department_code
     )
     data = ReportDataService.stock_summary(
         session           = session
@@ -109,7 +109,7 @@ def get_daily_sheet_report(
     )
 ):
     effective_dept = department_code or (
-        None if current_user.role_code == "ADMIN" else current_user.department_code
+        None if is_admin_role(current_user.role_code) else current_user.department_code
     )
     data = ReportDataService.daily_sheet(
         session           = session
@@ -138,7 +138,7 @@ def get_narcotic_report(
     )
 ):
     effective_dept = department_code or (
-        None if current_user.role_code == "ADMIN" else current_user.department_code
+        None if is_admin_role(current_user.role_code) else current_user.department_code
     )
     rows = ReportDataService.narcotic_lines(
         session           = session
@@ -167,7 +167,7 @@ def get_medicine_usage_report(
     )
 ):
     effective_dept = department_code or (
-        None if current_user.role_code == "ADMIN" else current_user.department_code
+        None if is_admin_role(current_user.role_code) else current_user.department_code
     )
     data = ReportDataService.medicine_usage(
         session           = session
@@ -218,7 +218,7 @@ def list_reports(
     )
 ):
     effective_dept = department_code or (
-        None if current_user.role_code == "ADMIN" else current_user.department_code
+        None if is_admin_role(current_user.role_code) else current_user.department_code
     )
     rows = ExcelReportService.list_reports(
         session            = session
