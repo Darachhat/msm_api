@@ -248,3 +248,19 @@ class SHIFT_MODEL(Base):
     start_time   : Mapped[Optional[str]] = mapped_column(String(5), nullable=True)
     end_time     : Mapped[Optional[str]] = mapped_column(String(5), nullable=True)
     record_order : Mapped[int]           = mapped_column(SmallInteger, nullable=False, default=0)
+
+
+class PAYMENT_METHOD_MODEL(Base):
+    """base_data.payment_method — Payment methods for dispensing (CASH / NSSF / HEF / CREDIT / VULNERABLE)."""
+
+    __tablename__  = "payment_method"
+    __table_args__ = {"schema": "base_data"}
+
+    id           : Mapped[uuid.UUID]     = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    code         : Mapped[str]           = mapped_column(String(20), nullable=False, unique=True)
+    name         : Mapped[str]           = mapped_column(String(100), nullable=False)
+    name_kh      : Mapped[str]           = mapped_column(String(100), nullable=False)
+    hint         : Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    hint_kh      : Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    badge_color  : Mapped[str]           = mapped_column(String(20), nullable=False, default="slate")
+    record_order : Mapped[int]           = mapped_column(SmallInteger, nullable=False, default=0)

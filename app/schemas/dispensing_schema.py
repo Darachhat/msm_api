@@ -124,6 +124,19 @@ class ShiftResponse(BaseModel):
     model_config = ConfigDict(from_attributes = True)
 
 
+class PaymentMethodResponse(BaseModel):
+    id           : UUID
+    code         : str
+    name         : str
+    name_kh      : str
+    hint         : Optional[str] = None
+    hint_kh      : Optional[str] = None
+    badge_color  : str           = "slate"
+    record_order : int           = 0
+
+    model_config = ConfigDict(from_attributes = True)
+
+
 class DispensingResponse(BaseModel):
     id               : UUID
     patient_id       : Optional[UUID] = None

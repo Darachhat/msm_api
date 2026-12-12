@@ -145,3 +145,39 @@ class ShiftUpdate(BaseModel):
     end_time     : Optional[str] = Field(None, pattern = r"^([01]\d|2[0-3]):[0-5]\d$")
     record_order : Optional[int] = Field(None, ge = 0, le = 999)
     status_code  : Optional[str] = None
+
+
+class PaymentMethodSettingResponse(BaseModel):
+    id           : UUID
+    code         : str
+    name         : str
+    name_kh      : str
+    hint         : Optional[str] = None
+    hint_kh      : Optional[str] = None
+    badge_color  : str           = "slate"
+    record_order : int           = 0
+    status_code  : str           = "ACTIVE"
+    usage_count  : int           = 0
+
+    model_config = ConfigDict(from_attributes = True)
+
+
+class PaymentMethodCreate(BaseModel):
+    code         : str           = Field(..., min_length = 1, max_length = 20, pattern = r"^[A-Za-z0-9_]+$")
+    name         : str           = Field(..., min_length = 1, max_length = 100)
+    name_kh      : str           = Field(..., min_length = 1, max_length = 100)
+    hint         : Optional[str] = Field(None, max_length = 150)
+    hint_kh      : Optional[str] = Field(None, max_length = 150)
+    badge_color  : str           = Field("slate", pattern = r"^(green|blue|amber|red|violet|slate)$")
+    record_order : int           = Field(0, ge = 0, le = 999)
+    status_code  : str           = Field("ACTIVE")
+
+
+class PaymentMethodUpdate(BaseModel):
+    name         : Optional[str] = Field(None, min_length = 1, max_length = 100)
+    name_kh      : Optional[str] = Field(None, min_length = 1, max_length = 100)
+    hint         : Optional[str] = Field(None, max_length = 150)
+    hint_kh      : Optional[str] = Field(None, max_length = 150)
+    badge_color  : Optional[str] = Field(None, pattern = r"^(green|blue|amber|red|violet|slate)$")
+    record_order : Optional[int] = Field(None, ge = 0, le = 999)
+    status_code  : Optional[str] = None

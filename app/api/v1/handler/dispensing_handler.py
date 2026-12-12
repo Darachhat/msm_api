@@ -18,6 +18,7 @@ from app.schemas.dispensing_schema   import (
     , DispensingResponse
     , DispensingUpdate
     , DispensingVisitCreate
+    , PaymentMethodResponse
     , ShiftResponse
 )
 from app.services.dispensing_service import DispensingService
@@ -37,6 +38,19 @@ def list_shifts(
 ):
     rows = DispensingService.list_shifts(session)
     return IResponseBase(data = [ShiftResponse.model_validate(r) for r in rows])
+
+
+@router.get(
+    "/payment-methods"
+    , response_model = IResponseBase[List[PaymentMethodResponse]]
+    , summary        = "List active payment methods"
+)
+def list_payment_methods(
+    session        : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(get_current_user)
+):
+    rows = DispensingService.list_payment_methods(session)
+    return IResponseBase(data = [PaymentMethodResponse.model_validate(r) for r in rows])
 
 
 @router.get(

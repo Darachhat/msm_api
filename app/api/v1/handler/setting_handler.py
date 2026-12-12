@@ -13,6 +13,9 @@ from app.schemas.auth_schema    import UserResponse
 from app.schemas.base_schema    import IResponseBase
 from app.schemas.setting_schema import (
     LoginHistoryResponse
+    , PaymentMethodCreate
+    , PaymentMethodSettingResponse
+    , PaymentMethodUpdate
     , ReportTypeResponse
     , ReportTypeUpdate
     , RoleCreate
@@ -376,3 +379,69 @@ def delete_shift(
 ):
     result = SettingService.delete_shift(session, shift_id, current_user.username)
     return IResponseBase(data = result, message = "Shift deleted")
+
+
+# --- Payment Methods (base_data.payment_method) ---
+@router.get(
+    "/payment-methods"
+    , response_model = IResponseBase[List[PaymentMethodSettingResponse]]
+    , summary        = "List payment methods"
+)
+def list_payment_methods(
+    include_inactive : bool       = Query(True)
+    , session        : Session    = Depends(getSession)
+    , current_user   : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.READ)
+    )
+):
+    rows = SettingService.list_payment_methods(session, include_inactive = include_inactive)
+    return IResponseBase(data = rows)
+
+
+@router.post(
+    "/payment-methods"
+    , response_model = IResponseBase[PaymentMethodSettingResponse]
+    , summary        = "Create payment method"
+)
+def create_payment_method(
+    payload        : PaymentMethodCreate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.WRITE)
+    )
+):
+    row = SettingService.create_payment_method(session, payload, current_user.username)
+    return IResponseBase(data = row, message = "Payment method created")
+
+
+@router.put(
+    "/payment-methods/{payment_method_id}"
+    , response_model = IResponseBase[PaymentMethodSettingResponse]
+    , summary        = "Update payment method"
+)
+def update_payment_method(
+    payment_method_id : UUID
+    , payload         : PaymentMethodUpdate
+    , session         : Session    = Depends(getSession)
+    , current_user    : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
+    )
+):
+    row = SettingService.update_payment_method(session, payment_method_id, payload, current_user.username)
+    return IResponseBase(data = row, message = "Payment method updated")
+
+
+@router.delete(
+    "/payment-methods/{payment_method_id}"
+    , response_model = IResponseBase[dict]
+    , summary        = "Delete payment method"
+)
+def delete_payment_method(
+    payment_method_id : UUID
+    , session         : Session    = Depends(getSession)
+    , current_user    : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.DELETE)
+    )
+):
+    result = SettingService.delete_payment_method(session, payment_method_id, current_user.username)
+    return IResponseBase(data = result, message = "Payment method deleted")

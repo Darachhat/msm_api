@@ -11,11 +11,14 @@ from app.core.constants         import utc_now_naive
 from app.core.enum              import STATUS_CODE_ENUM, is_admin_role
 from app.core.log               import logger
 from app.core.security          import hash_password
-from app.models.base_data_model import REPORT_TYPE_MODEL, ROLE_MODEL, SHIFT_MODEL
+from app.models.base_data_model import PAYMENT_METHOD_MODEL, REPORT_TYPE_MODEL, ROLE_MODEL, SHIFT_MODEL
 from app.models.data_model      import PATIENT_DISPENSING_MODEL, REFRESH_TOKEN_MODEL, USER_MODEL
 from app.models.track_model     import AUTH_AUDIT_LOG_MODEL
 from app.schemas.setting_schema import (
     LoginHistoryResponse
+    , PaymentMethodCreate
+    , PaymentMethodSettingResponse
+    , PaymentMethodUpdate
     , RoleCreate
     , RolePermissionResponse
     , RoleResponse
@@ -654,4 +657,142 @@ class SettingService:
         row.deleted_datetime = utc_now_naive()
         session.commit()
         logger.info("SettingService.delete_shift: deleted", f"code: {row.code}", f"username: {username}")
+        return {"id": str(row.id), "deleted": True}
+
+    # --- Payment Methods (base_data.payment_method) ---
+    @staticmethod
+    def _payment_method_usage_counts(session: Session) -> Dict[str, int]:
+        rows = (
+            session.query(PATIENT_DISPENSING_MODEL.payment_code, func.count(PATIENT_DISPENSING_MODEL.id))
+            .filter(
+                PATIENT_DISPENSING_MODEL.payment_code.isnot(None)
+                , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
+                , PATIENT_DISPENSING_MODEL.status_code != STATUS_CODE_ENUM.DELETED.value
+            )
+            .group_by(PATIENT_DISPENSING_MODEL.payment_code)
+            .all()
+        )
+        return {code: count for code, count in rows}
+
+    @staticmethod
+    def _payment_method_usage_count(session: Session, code: str) -> int:
+        return (
+            session.query(func.count(PATIENT_DISPENSING_MODEL.id))
+            .filter(
+                PATIENT_DISPENSING_MODEL.payment_code == code
+                , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
+                , PATIENT_DISPENSING_MODEL.status_code != STATUS_CODE_ENUM.DELETED.value
+            )
+            .scalar()
+        ) or 0
+
+    @staticmethod
+    def _get_payment_method(session: Session, payment_method_id: UUID) -> PAYMENT_METHOD_MODEL:
+        row = (
+            session.query(PAYMENT_METHOD_MODEL)
+            .filter(
+                PAYMENT_METHOD_MODEL.id == payment_method_id
+                , PAYMENT_METHOD_MODEL.deleted_datetime.is_(None)
+                , PAYMENT_METHOD_MODEL.status_code != STATUS_CODE_ENUM.DELETED.value
+            )
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "Payment method not found.")
+        return row
+
+    @classmethod
+    def list_payment_methods(cls, session: Session, include_inactive: bool = True) -> List[PaymentMethodSettingResponse]:
+        query = session.query(PAYMENT_METHOD_MODEL).filter(
+            PAYMENT_METHOD_MODEL.deleted_datetime.is_(None)
+            , PAYMENT_METHOD_MODEL.status_code != STATUS_CODE_ENUM.DELETED.value
+        )
+        if not include_inactive:
+            query = query.filter(PAYMENT_METHOD_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value)
+        rows   = query.order_by(PAYMENT_METHOD_MODEL.record_order, PAYMENT_METHOD_MODEL.code).all()
+        counts = cls._payment_method_usage_counts(session)
+        result = []
+        for pm in rows:
+            res             = PaymentMethodSettingResponse.model_validate(pm)
+            res.usage_count = counts.get(pm.code, 0)
+            result.append(res)
+        return result
+
+    @classmethod
+    def create_payment_method(cls, session: Session, payload: PaymentMethodCreate, username: str) -> PaymentMethodSettingResponse:
+        code = payload.code.strip().upper()
+        if payload.status_code not in (STATUS_CODE_ENUM.ACTIVE.value, STATUS_CODE_ENUM.INACTIVE.value):
+            raise HTTPException(
+                status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                , detail    = "status_code must be ACTIVE or INACTIVE."
+            )
+        if session.query(PAYMENT_METHOD_MODEL.id).filter(PAYMENT_METHOD_MODEL.code == code).first():
+            raise HTTPException(status_code = status.HTTP_409_CONFLICT, detail = "Payment method code already exists.")
+
+        row = PAYMENT_METHOD_MODEL(
+            code           = code
+            , name         = payload.name.strip()
+            , name_kh      = payload.name_kh.strip()
+            , hint         = payload.hint.strip() if payload.hint else None
+            , hint_kh      = payload.hint_kh.strip() if payload.hint_kh else None
+            , badge_color  = payload.badge_color
+            , record_order = payload.record_order
+            , status_code  = payload.status_code
+            , created_by   = username
+        )
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        logger.info("SettingService.create_payment_method: created", f"code: {row.code}", f"username: {username}")
+        res             = PaymentMethodSettingResponse.model_validate(row)
+        res.usage_count = 0
+        return res
+
+    @classmethod
+    def update_payment_method(
+        cls
+        , session           : Session
+        , payment_method_id : UUID
+        , payload           : PaymentMethodUpdate
+        , username          : str
+    ) -> PaymentMethodSettingResponse:
+        row  = cls._get_payment_method(session, payment_method_id)
+        data = payload.model_dump(exclude_unset = True)
+
+        if "status_code" in data:
+            if data["status_code"] is None:
+                data.pop("status_code")
+            elif data["status_code"] not in (STATUS_CODE_ENUM.ACTIVE.value, STATUS_CODE_ENUM.INACTIVE.value):
+                raise HTTPException(
+                    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                    , detail    = "status_code must be ACTIVE or INACTIVE."
+                )
+
+        for field, value in data.items():
+            if field in ("name", "name_kh", "hint", "hint_kh") and isinstance(value, str):
+                value = value.strip() or (None if field in ("hint", "hint_kh") else value.strip())
+            setattr(row, field, value)
+
+        row.updated_by       = username
+        row.updated_datetime = utc_now_naive()
+        session.commit()
+        session.refresh(row)
+        logger.info("SettingService.update_payment_method: updated", f"code: {row.code}", f"username: {username}")
+        res             = PaymentMethodSettingResponse.model_validate(row)
+        res.usage_count = cls._payment_method_usage_count(session, row.code)
+        return res
+
+    @classmethod
+    def delete_payment_method(cls, session: Session, payment_method_id: UUID, username: str) -> dict:
+        row = cls._get_payment_method(session, payment_method_id)
+        if cls._payment_method_usage_count(session, row.code) > 0:
+            raise HTTPException(
+                status_code = status.HTTP_409_CONFLICT
+                , detail    = "This payment method is used by dispensing records. Deactivate it instead."
+            )
+        row.status_code      = STATUS_CODE_ENUM.DELETED.value
+        row.deleted_by       = username
+        row.deleted_datetime = utc_now_naive()
+        session.commit()
+        logger.info("SettingService.delete_payment_method: deleted", f"code: {row.code}", f"username: {username}")
         return {"id": str(row.id), "deleted": True}
