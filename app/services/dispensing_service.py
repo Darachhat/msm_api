@@ -142,7 +142,8 @@ class DispensingService:
         , note               : Optional[str]
         , username           : str
     ) -> None:
-        """Deduct quantity from usable batches ordered by earliest expire_date first (FEFO)."""
+        """Deduct quantity from usable batches ordered by earliest expire_date first (FEFO).
+        Any remaining quantity when stock is insufficient is recorded without a batch (borrowed)."""
         today   = date.today()
         batches = (
             session.query(STOCK_BATCH_MODEL)
@@ -165,12 +166,6 @@ class DispensingService:
             .with_for_update()
             .all()
         )
-        available = sum((b.remaining_qty or Decimal("0")) for b in batches)
-        if available < quantity:
-            raise HTTPException(
-                status_code = status.HTTP_400_BAD_REQUEST
-                , detail    = f"Insufficient usable stock for '{med.name}' (available: {available}, requested: {quantity})."
-            )
 
         remaining_to_deduct = quantity
         now_utc             = utc_now_naive()
@@ -197,6 +192,21 @@ class DispensingService:
                 )
             )
             remaining_to_deduct -= take
+
+        if remaining_to_deduct > 0:
+            session.add(
+                STOCK_MOVEMENT_MODEL(
+                    department_code      = department_code
+                    , medicine_id        = med.id
+                    , batch_id           = None
+                    , dispensing_item_id = dispensing_item_id
+                    , movement_type      = "USAGE"
+                    , movement_date      = dispense_date
+                    , quantity           = remaining_to_deduct
+                    , note               = note or "Borrowed / out-of-stock usage"
+                    , created_by         = username
+                )
+            )
 
 
     @staticmethod

@@ -50,7 +50,7 @@ def list_dispensing_items(
     , patient_id      : Optional[UUID] = Query(None)
     , medicine_id     : Optional[UUID] = Query(None)
     , tabs            : Optional[str]  = Query(None, description = "Comma-separated: TABLET,INJECTION,NARCOTIC")
-    , payment_code    : Optional[str]  = Query(None, description = "CASH | NSSF | HEF")
+    , payment_code    : Optional[str]  = Query(None, description = "CASH | NSSF | HEF | CREDIT | VULNERABLE")
     , shift_code      : Optional[str]  = Query(None, description = "MORNING | AFTERNOON | NIGHT")
     , department_code : Optional[str]  = Query(None)
     , limit           : int            = Query(50, ge = 1, le = 2000)
