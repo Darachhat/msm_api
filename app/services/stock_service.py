@@ -407,6 +407,7 @@ class StockService:
                 , action         = "ADD"
                 , entity_type    = "STOCK"
                 , entity_id      = next(iter(med_ids)) if len(med_ids) == 1 else None
+                , title          = f"Added stock ({len(created)} batch{'es' if len(created) != 1 else ''})"
                 , title_kh       = f"បានបញ្ចូលស្តុកឱសថ ({len(created)} ឡូត៍)"
                 , message        = ", ".join(f"{b.medicine.name}: +{b.total_qty}" for b in created[:3] if b.medicine)
                 , message_kh     = ", ".join(f"{b.medicine.name}: +{b.total_qty}" for b in created[:3] if b.medicine)
