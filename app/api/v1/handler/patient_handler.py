@@ -12,7 +12,9 @@ from app.models.data_model      import USER_MODEL
 from app.schemas.base_schema    import IResponseBase
 from app.schemas.patient_schema import (
     DischargeTypeResponse
+    , PatientAdmissionResponse
     , PatientCreate
+    , PatientReadmit
     , PatientResponse
     , PatientUpdate
     , PatientUsageReportResponse
@@ -132,8 +134,39 @@ def get_patient(
         require_permission(SERVICE_MODULE_ENUM.PATIENT.value, PERMISSION_ACTION_ENUM.READ)
     )
 ):
-    patient = PatientService.get_patient(session, patient_id)
-    return IResponseBase(data = PatientService.to_response(patient))
+    return IResponseBase(data = PatientService.get_patient_detail(session, patient_id))
+
+
+@router.get(
+    "/{patient_id}/admissions"
+    , response_model = IResponseBase[List[PatientAdmissionResponse]]
+    , summary        = "List admission history for a patient"
+)
+def list_patient_admissions(
+    patient_id     : UUID
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.PATIENT.value, PERMISSION_ACTION_ENUM.READ)
+    )
+):
+    return IResponseBase(data = PatientService.list_admissions(session, patient_id))
+
+
+@router.post(
+    "/{patient_id}/readmit"
+    , response_model = IResponseBase[PatientResponse]
+    , summary        = "Re-admit a discharged patient for a new stay"
+)
+def readmit_patient(
+    patient_id     : UUID
+    , payload      : PatientReadmit
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.PATIENT.value, PERMISSION_ACTION_ENUM.UPDATE)
+    )
+):
+    patient = PatientService.readmit_patient(session, patient_id, payload, current_user.username)
+    return IResponseBase(data = patient, message = "Patient re-admitted")
 
 
 @router.put(

@@ -32,6 +32,31 @@ class PatientCreate(BaseModel):
     note                : Optional[str]      = None
 
 
+class PatientReadmit(BaseModel):
+    date_in    : datetime      = Field(default_factory = utc_now_naive)
+    diagnostic : Optional[str] = None
+    age        : Optional[str] = None
+    note       : Optional[str] = None
+
+
+class PatientAdmissionResponse(BaseModel):
+    id                     : UUID
+    patient_id             : UUID
+    admission_no           : int
+    diagnostic             : Optional[str]      = None
+    age                    : Optional[str]      = None
+    date_in                : datetime
+    date_out               : Optional[datetime] = None
+    discharge_type_code    : Optional[str]      = None
+    discharge_type_name    : Optional[str]      = None
+    discharge_type_name_kh : Optional[str]      = None
+    admission_status       : str                = "ADMITTED"
+    note                   : Optional[str]      = None
+    created_datetime       : datetime
+
+    model_config = ConfigDict(from_attributes = True)
+
+
 class PatientUpdate(BaseModel):
     patient_code        : Optional[str]      = None
     full_name           : Optional[str]      = None
@@ -43,6 +68,31 @@ class PatientUpdate(BaseModel):
     date_out            : Optional[datetime] = None
     discharge_type_code : Optional[str]      = Field(None, max_length = 50)
     note                : Optional[str]      = None
+
+
+class PatientReadmit(BaseModel):
+    date_in    : datetime      = Field(default_factory = utc_now_naive)
+    diagnostic : Optional[str] = None
+    age        : Optional[str] = None
+    note       : Optional[str] = None
+
+
+class PatientAdmissionResponse(BaseModel):
+    id                     : UUID
+    patient_id             : UUID
+    admission_no           : int
+    diagnostic             : Optional[str]      = None
+    age                    : Optional[str]      = None
+    date_in                : datetime
+    date_out               : Optional[datetime] = None
+    discharge_type_code    : Optional[str]      = None
+    discharge_type_name    : Optional[str]      = None
+    discharge_type_name_kh : Optional[str]      = None
+    admission_status       : str                = "ADMITTED"
+    note                   : Optional[str]      = None
+    created_datetime       : datetime
+
+    model_config = ConfigDict(from_attributes = True)
     status_code         : Optional[str]      = None
 
 
@@ -60,6 +110,7 @@ class PatientResponse(BaseModel):
     discharge_type_name    : Optional[str]      = None
     discharge_type_name_kh : Optional[str]      = None
     admission_status       : str                = "ADMITTED"
+    admission_count        : int                = 1
     note                   : Optional[str]      = None
     status_code            : str
     created_datetime       : datetime

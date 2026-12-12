@@ -12,6 +12,7 @@ from sqlalchemy                     import (
     , ForeignKey
     , Integer
     , Numeric
+    , SmallInteger
     , String
     , Text
     , UniqueConstraint
@@ -105,6 +106,23 @@ class PATIENT_MODEL(Base):
     note                : Mapped[Optional[str]]      = mapped_column(Text, nullable=True)
 
 
+class PATIENT_ADMISSION_MODEL(Base):
+    """data.patient_admission — Individual admission/discharge episode for a patient."""
+
+    __tablename__  = "patient_admission"
+    __table_args__ = {"schema": "data"}
+
+    id                  : Mapped[uuid.UUID]          = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    patient_id          : Mapped[uuid.UUID]          = mapped_column(UUID(as_uuid=True), ForeignKey("data.patient.id", ondelete="CASCADE"), nullable=False, index=True)
+    admission_no        : Mapped[int]                = mapped_column(SmallInteger, nullable=False, default=1)
+    diagnostic          : Mapped[Optional[str]]      = mapped_column(Text, nullable=True)
+    age                 : Mapped[Optional[str]]      = mapped_column(String(20), nullable=True)
+    date_in             : Mapped[datetime]           = mapped_column(DateTime, nullable=False, default=utc_now_naive)
+    date_out            : Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    discharge_type_code : Mapped[Optional[str]]      = mapped_column(String(50), ForeignKey("base_data.discharge_type.code"), nullable=True)
+    note                : Mapped[Optional[str]]      = mapped_column(Text, nullable=True)
+
+
 class PATIENT_DISPENSING_MODEL(Base):
     """data.patient_dispensing — Daily patient dispensing record header."""
 
@@ -113,6 +131,7 @@ class PATIENT_DISPENSING_MODEL(Base):
 
     id               : Mapped[uuid.UUID]                         = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     patient_id       : Mapped[Optional[uuid.UUID]]               = mapped_column(UUID(as_uuid=True), ForeignKey("data.patient.id", ondelete="SET NULL"), nullable=True)
+    admission_id     : Mapped[Optional[uuid.UUID]]               = mapped_column(UUID(as_uuid=True), ForeignKey("data.patient_admission.id", ondelete="SET NULL"), nullable=True)
     dispense_date    : Mapped[datetime]                          = mapped_column(DateTime, nullable=False, default=utc_now_naive, index=True)
     department_code  : Mapped[str]                               = mapped_column(String(50), ForeignKey("base_data.department.code"), nullable=False)
     category_code    : Mapped[str]                               = mapped_column(String(50), ForeignKey("base_data.medicine_category.code"), nullable=False)

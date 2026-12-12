@@ -92,6 +92,7 @@ class DispensingLineResponse(BaseModel):
     category_code    : Optional[str]  = None
     is_narcotic      : bool           = False
     patient_id       : Optional[UUID] = None
+    admission_id     : Optional[UUID] = None
     patient_name     : str
     sex              : Optional[str]  = None
     age              : Optional[str]  = None
@@ -140,6 +141,7 @@ class PaymentMethodResponse(BaseModel):
 class DispensingResponse(BaseModel):
     id               : UUID
     patient_id       : Optional[UUID] = None
+    admission_id     : Optional[UUID] = None
     dispense_date    : datetime
     department_code  : str
     category_code    : str

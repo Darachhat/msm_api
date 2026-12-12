@@ -16,15 +16,18 @@ from app.core.enum              import REPORT_PERIOD_ENUM, STATUS_CODE_ENUM
 from app.core.log               import logger
 from app.models.base_data_model import DISCHARGE_TYPE_MODEL, REPORT_TYPE_MODEL
 from app.models.data_model      import (
-    PATIENT_DISPENSING_ITEM_MODEL
+    PATIENT_ADMISSION_MODEL
+    , PATIENT_DISPENSING_ITEM_MODEL
     , PATIENT_DISPENSING_MODEL
     , PATIENT_MODEL
 )
 from app.services.notification_service import NotificationService
 from app.schemas.patient_schema import (
     DischargeTypeResponse
+    , PatientAdmissionResponse
     , PatientCreate
     , PatientMedicineUsageItem
+    , PatientReadmit
     , PatientResponse
     , PatientUpdate
     , PatientUsageReportResponse
@@ -119,9 +122,25 @@ class PatientService:
 
 
     @staticmethod
+    def _admission_counts(session: Session, patient_ids: List[UUID]) -> Dict[UUID, int]:
+        if not patient_ids:
+            return {}
+        rows = (
+            session.query(PATIENT_ADMISSION_MODEL.patient_id, func.count(PATIENT_ADMISSION_MODEL.id))
+            .filter(
+                PATIENT_ADMISSION_MODEL.patient_id.in_(patient_ids)
+                , PATIENT_ADMISSION_MODEL.deleted_datetime.is_(None)
+            )
+            .group_by(PATIENT_ADMISSION_MODEL.patient_id)
+            .all()
+        )
+        return {pid: cnt for pid, cnt in rows}
+
+    @staticmethod
     def to_response(
-        patient  : PATIENT_MODEL
-        , dt_map : Optional[Dict[str, DISCHARGE_TYPE_MODEL]] = None
+        patient           : PATIENT_MODEL
+        , dt_map          : Optional[Dict[str, DISCHARGE_TYPE_MODEL]] = None
+        , admission_count : int                                       = 1
     ) -> PatientResponse:
         dt = dt_map.get(patient.discharge_type_code) if (dt_map and patient.discharge_type_code) else None
         return PatientResponse(
@@ -138,6 +157,7 @@ class PatientService:
             , discharge_type_name    = dt.name if dt else None
             , discharge_type_name_kh = dt.name_kh if dt else None
             , admission_status       = "DISCHARGED" if patient.date_out is not None else "ADMITTED"
+            , admission_count        = max(1, admission_count)
             , note                   = patient.note
             , status_code            = patient.status_code
             , created_datetime       = patient.created_datetime
@@ -186,6 +206,19 @@ class PatientService:
         )
         session.add(patient)
         session.flush()
+        session.add(
+            PATIENT_ADMISSION_MODEL(
+                patient_id            = patient.id
+                , admission_no        = 1
+                , diagnostic          = patient.diagnostic
+                , age                 = patient.age
+                , date_in             = patient.date_in
+                , date_out            = patient.date_out
+                , discharge_type_code = patient.discharge_type_code
+                , note                = patient.note
+                , created_by          = username
+            )
+        )
         NotificationService.log(
             session
             , action         = "ADD"
@@ -202,7 +235,121 @@ class PatientService:
             , f"patient_id: {patient.id}"
             , f"username: {username}"
         )
-        return cls.to_response(patient, cls._discharge_type_map(session))
+        counts = cls._admission_counts(session, [patient.id])
+        return cls.to_response(patient, cls._discharge_type_map(session), counts.get(patient.id, 1))
+
+
+    @classmethod
+    def get_patient_detail(cls, session: Session, patient_id: UUID) -> PatientResponse:
+        patient = cls.get_patient(session, patient_id)
+        counts  = cls._admission_counts(session, [patient.id])
+        return cls.to_response(patient, cls._discharge_type_map(session), counts.get(patient.id, 1))
+
+
+    @classmethod
+    def list_admissions(cls, session: Session, patient_id: UUID) -> List[PatientAdmissionResponse]:
+        cls.get_patient(session, patient_id)
+        rows = (
+            session.query(PATIENT_ADMISSION_MODEL)
+            .filter(
+                PATIENT_ADMISSION_MODEL.patient_id == patient_id
+                , PATIENT_ADMISSION_MODEL.deleted_datetime.is_(None)
+            )
+            .order_by(PATIENT_ADMISSION_MODEL.admission_no.desc(), PATIENT_ADMISSION_MODEL.date_in.desc())
+            .all()
+        )
+        dt_map = cls._discharge_type_map(session)
+        result = []
+        for a in rows:
+            dt = dt_map.get(a.discharge_type_code) if a.discharge_type_code else None
+            result.append(
+                PatientAdmissionResponse(
+                    id                       = a.id
+                    , patient_id             = a.patient_id
+                    , admission_no           = a.admission_no
+                    , diagnostic             = a.diagnostic
+                    , age                    = a.age
+                    , date_in                = a.date_in
+                    , date_out               = a.date_out
+                    , discharge_type_code    = a.discharge_type_code
+                    , discharge_type_name    = dt.name if dt else None
+                    , discharge_type_name_kh = dt.name_kh if dt else None
+                    , admission_status       = "DISCHARGED" if a.date_out is not None else "ADMITTED"
+                    , note                   = a.note
+                    , created_datetime       = a.created_datetime
+                )
+            )
+        return result
+
+
+    @classmethod
+    def readmit_patient(
+        cls
+        , session    : Session
+        , patient_id : UUID
+        , payload    : PatientReadmit
+        , username   : str
+    ) -> PatientResponse:
+        patient = cls.get_patient(session, patient_id)
+        if patient.date_out is None:
+            raise HTTPException(
+                status_code = status.HTTP_400_BAD_REQUEST
+                , detail    = "Patient is currently admitted. Discharge the patient before re-admitting."
+            )
+
+        max_no = (
+            session.query(func.max(PATIENT_ADMISSION_MODEL.admission_no))
+            .filter(
+                PATIENT_ADMISSION_MODEL.patient_id == patient.id
+                , PATIENT_ADMISSION_MODEL.deleted_datetime.is_(None)
+            )
+            .scalar()
+        ) or 0
+        next_no = int(max_no) + 1
+        date_in = _to_naive_utc(payload.date_in) or utc_now_naive()
+        now_utc = utc_now_naive()
+
+        adm = PATIENT_ADMISSION_MODEL(
+            patient_id     = patient.id
+            , admission_no = next_no
+            , diagnostic   = payload.diagnostic if payload.diagnostic is not None else patient.diagnostic
+            , age          = payload.age if payload.age is not None else patient.age
+            , date_in      = date_in
+            , note         = payload.note
+            , created_by   = username
+        )
+        session.add(adm)
+
+        patient.date_in             = date_in
+        patient.date_out            = None
+        patient.discharge_type_code = None
+        if payload.diagnostic is not None:
+            patient.diagnostic = payload.diagnostic
+        if payload.age is not None:
+            patient.age = payload.age
+        if payload.note is not None:
+            patient.note = payload.note
+        patient.updated_by       = username
+        patient.updated_datetime = now_utc
+
+        NotificationService.log(
+            session
+            , action         = "ADD"
+            , entity_type    = "PATIENT"
+            , entity_id      = patient.id
+            , title          = f"Re-admitted patient (#{next_no}): {patient.full_name}"
+            , title_kh       = f"អ្នកជំងឺចូលសម្រាកម្តងទៀត (លើកទី {next_no})៖ {patient.full_name}"
+            , actor_username = username
+        )
+        session.commit()
+        session.refresh(patient)
+        logger.info(
+            "PatientService.readmit_patient: re-admitted"
+            , f"patient_id: {patient_id}"
+            , f"admission_no: {next_no}"
+            , f"username: {username}"
+        )
+        return cls.to_response(patient, cls._discharge_type_map(session), next_no)
 
 
     @classmethod
@@ -266,7 +413,8 @@ class PatientService:
             .all()
         )
         dt_map = cls._discharge_type_map(session)
-        return [cls.to_response(r, dt_map) for r in rows], total
+        counts = cls._admission_counts(session, [r.id for r in rows])
+        return [cls.to_response(r, dt_map, counts.get(r.id, 1)) for r in rows], total
 
 
     @staticmethod
@@ -325,6 +473,22 @@ class PatientService:
             setattr(patient, k, v)
         patient.updated_by       = username
         patient.updated_datetime = utc_now_naive()
+
+        latest_adm = (
+            session.query(PATIENT_ADMISSION_MODEL)
+            .filter(
+                PATIENT_ADMISSION_MODEL.patient_id == patient.id
+                , PATIENT_ADMISSION_MODEL.deleted_datetime.is_(None)
+            )
+            .order_by(PATIENT_ADMISSION_MODEL.admission_no.desc())
+            .first()
+        )
+        if latest_adm:
+            for field in ("diagnostic", "age", "date_in", "date_out", "discharge_type_code", "note"):
+                if field in updates:
+                    setattr(latest_adm, field, updates[field])
+            latest_adm.updated_by       = username
+            latest_adm.updated_datetime = patient.updated_datetime
         NotificationService.log(
             session
             , action         = "UPDATE"
@@ -343,7 +507,121 @@ class PatientService:
             , f"patient_id: {patient_id}"
             , f"username: {username}"
         )
-        return cls.to_response(patient, cls._discharge_type_map(session))
+        counts = cls._admission_counts(session, [patient.id])
+        return cls.to_response(patient, cls._discharge_type_map(session), counts.get(patient.id, 1))
+
+
+    @classmethod
+    def get_patient_detail(cls, session: Session, patient_id: UUID) -> PatientResponse:
+        patient = cls.get_patient(session, patient_id)
+        counts  = cls._admission_counts(session, [patient.id])
+        return cls.to_response(patient, cls._discharge_type_map(session), counts.get(patient.id, 1))
+
+
+    @classmethod
+    def list_admissions(cls, session: Session, patient_id: UUID) -> List[PatientAdmissionResponse]:
+        cls.get_patient(session, patient_id)
+        rows = (
+            session.query(PATIENT_ADMISSION_MODEL)
+            .filter(
+                PATIENT_ADMISSION_MODEL.patient_id == patient_id
+                , PATIENT_ADMISSION_MODEL.deleted_datetime.is_(None)
+            )
+            .order_by(PATIENT_ADMISSION_MODEL.admission_no.desc(), PATIENT_ADMISSION_MODEL.date_in.desc())
+            .all()
+        )
+        dt_map = cls._discharge_type_map(session)
+        result = []
+        for a in rows:
+            dt = dt_map.get(a.discharge_type_code) if a.discharge_type_code else None
+            result.append(
+                PatientAdmissionResponse(
+                    id                       = a.id
+                    , patient_id             = a.patient_id
+                    , admission_no           = a.admission_no
+                    , diagnostic             = a.diagnostic
+                    , age                    = a.age
+                    , date_in                = a.date_in
+                    , date_out               = a.date_out
+                    , discharge_type_code    = a.discharge_type_code
+                    , discharge_type_name    = dt.name if dt else None
+                    , discharge_type_name_kh = dt.name_kh if dt else None
+                    , admission_status       = "DISCHARGED" if a.date_out is not None else "ADMITTED"
+                    , note                   = a.note
+                    , created_datetime       = a.created_datetime
+                )
+            )
+        return result
+
+
+    @classmethod
+    def readmit_patient(
+        cls
+        , session    : Session
+        , patient_id : UUID
+        , payload    : PatientReadmit
+        , username   : str
+    ) -> PatientResponse:
+        patient = cls.get_patient(session, patient_id)
+        if patient.date_out is None:
+            raise HTTPException(
+                status_code = status.HTTP_400_BAD_REQUEST
+                , detail    = "Patient is currently admitted. Discharge the patient before re-admitting."
+            )
+
+        max_no = (
+            session.query(func.max(PATIENT_ADMISSION_MODEL.admission_no))
+            .filter(
+                PATIENT_ADMISSION_MODEL.patient_id == patient.id
+                , PATIENT_ADMISSION_MODEL.deleted_datetime.is_(None)
+            )
+            .scalar()
+        ) or 0
+        next_no = int(max_no) + 1
+        date_in = _to_naive_utc(payload.date_in) or utc_now_naive()
+        now_utc = utc_now_naive()
+
+        adm = PATIENT_ADMISSION_MODEL(
+            patient_id     = patient.id
+            , admission_no = next_no
+            , diagnostic   = payload.diagnostic if payload.diagnostic is not None else patient.diagnostic
+            , age          = payload.age if payload.age is not None else patient.age
+            , date_in      = date_in
+            , note         = payload.note
+            , created_by   = username
+        )
+        session.add(adm)
+
+        patient.date_in             = date_in
+        patient.date_out            = None
+        patient.discharge_type_code = None
+        if payload.diagnostic is not None:
+            patient.diagnostic = payload.diagnostic
+        if payload.age is not None:
+            patient.age = payload.age
+        if payload.note is not None:
+            patient.note = payload.note
+        patient.updated_by       = username
+        patient.updated_datetime = now_utc
+
+        NotificationService.log(
+            session
+            , action         = "ADD"
+            , entity_type    = "PATIENT"
+            , entity_id      = patient.id
+            , title          = f"Re-admitted patient (#{next_no}): {patient.full_name}"
+            , title_kh       = f"អ្នកជំងឺចូលសម្រាកម្តងទៀត (លើកទី {next_no})៖ {patient.full_name}"
+            , actor_username = username
+        )
+        session.commit()
+        session.refresh(patient)
+        logger.info(
+            "PatientService.readmit_patient: re-admitted"
+            , f"patient_id: {patient_id}"
+            , f"admission_no: {next_no}"
+            , f"username: {username}"
+        )
+        return cls.to_response(patient, cls._discharge_type_map(session), next_no)
 
 
     @classmethod

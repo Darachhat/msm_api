@@ -19,7 +19,8 @@ from app.core.log               import logger
 from app.models.base_data_model import MEDICINE_MODEL, PAYMENT_METHOD_MODEL, REPORT_TYPE_MODEL, SHIFT_MODEL
 from app.services.medicine_tab_util import apply_tabs
 from app.models.data_model      import (
-    PATIENT_DISPENSING_ITEM_MODEL
+    PATIENT_ADMISSION_MODEL
+    , PATIENT_DISPENSING_ITEM_MODEL
     , PATIENT_DISPENSING_MODEL
     , PATIENT_MODEL
     , STOCK_BATCH_MODEL
@@ -228,6 +229,7 @@ class DispensingService:
         return DispensingResponse(
             id                 = record.id
             , patient_id       = record.patient_id
+            , admission_id     = record.admission_id
             , dispense_date    = record.dispense_date
             , department_code  = record.department_code
             , category_code    = record.category_code
@@ -268,6 +270,7 @@ class DispensingService:
             , category_code    = m.category_code if m else None
             , is_narcotic      = bool(m.is_narcotic) if m else False
             , patient_id       = d.patient_id if d else None
+            , admission_id     = d.admission_id if d else None
             , patient_name     = d.patient_name if d else ""
             , sex              = d.sex if d else None
             , age              = d.age if d else None
@@ -341,9 +344,19 @@ class DispensingService:
                 )
 
         dispense_date = to_naive_utc(payload.dispense_date) or utc_now_naive()
+        active_adm    = (
+            session.query(PATIENT_ADMISSION_MODEL.id)
+            .filter(
+                PATIENT_ADMISSION_MODEL.patient_id == patient.id
+                , PATIENT_ADMISSION_MODEL.deleted_datetime.is_(None)
+            )
+            .order_by(PATIENT_ADMISSION_MODEL.admission_no.desc())
+            .first()
+        )
         primary_cat   = resolved_items[0][1].category_code
         record        = PATIENT_DISPENSING_MODEL(
             patient_id         = patient.id
+            , admission_id     = active_adm[0] if active_adm else None
             , dispense_date    = dispense_date
             , department_code  = payload.department_code
             , category_code    = primary_cat

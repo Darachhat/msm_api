@@ -197,7 +197,7 @@ def test_all_models_inherit_base_audit_columns():
         , "deleted_by"
     }
     models = Base.__subclasses__()
-    assert len(models) == 32
+    assert len(models) == 33
     for model_cls in models:
         assert required.issubset(set(model_cls.__table__.columns.keys()))
 
