@@ -460,8 +460,19 @@ class PatientService:
                 cls._require_discharge_type(session, dt_code)
                 if updates.get("date_out") is None and patient.date_out is None:
                     updates["date_out"] = utc_now_naive()
-            elif "date_out" not in updates:
-                updates["date_out"] = None
+            else:
+                if patient.date_out is not None:
+                    raise HTTPException(
+                        status_code = status.HTTP_400_BAD_REQUEST
+                        , detail    = "Patient is already discharged. Use Re-admit to start a new admission."
+                    )
+                if "date_out" not in updates:
+                    updates["date_out"] = None
+        if patient.date_out is not None and "date_out" in updates and updates["date_out"] is None:
+            raise HTTPException(
+                status_code = status.HTTP_400_BAD_REQUEST
+                , detail    = "Patient is already discharged. Use Re-admit to start a new admission."
+            )
         new_in   = updates.get("date_in", patient.date_in)
         new_out  = updates.get("date_out", patient.date_out)
         if new_out and new_in and new_out < new_in:
