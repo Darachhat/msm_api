@@ -50,6 +50,8 @@ def list_patients(
     name               : Optional[str]  = Query(None, description = "Filter by patient name")
     , search           : Optional[str]  = Query(None, description = "Search by name, code, or diagnosis")
     , admission_status : Optional[str]  = Query(None, description = "ADMITTED | DISCHARGED")
+    , sex              : Optional[str]  = Query(None, description = "M | F")
+    , discharge_type   : Optional[str]  = Query(None, description = "Discharge type code")
     , date_in          : Optional[date] = Query(None)
     , start_date       : Optional[date] = Query(None)
     , end_date         : Optional[date] = Query(None)
@@ -65,6 +67,8 @@ def list_patients(
         , name             = name
         , search           = search
         , admission_status = admission_status
+        , sex              = sex
+        , discharge_type   = discharge_type
         , date_in          = date_in
         , start_date       = start_date
         , end_date         = end_date

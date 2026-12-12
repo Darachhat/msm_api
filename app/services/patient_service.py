@@ -212,6 +212,8 @@ class PatientService:
         , name             : Optional[str]  = None
         , search           : Optional[str]  = None
         , admission_status : Optional[str]  = None
+        , sex              : Optional[str]  = None
+        , discharge_type   : Optional[str]  = None
         , date_in          : Optional[date] = None
         , start_date       : Optional[date] = None
         , end_date         : Optional[date] = None
@@ -238,6 +240,10 @@ class PatientService:
                 query = query.filter(PATIENT_MODEL.date_out.is_(None))
             elif st == "DISCHARGED":
                 query = query.filter(PATIENT_MODEL.date_out.is_not(None))
+        if sex:
+            query = query.filter(PATIENT_MODEL.sex == sex.strip().upper())
+        if discharge_type:
+            query = query.filter(PATIENT_MODEL.discharge_type == discharge_type.strip().upper())
         if date_in:
             s_utc, e_utc = phnom_penh_day_utc_bounds(date_in)
             query = query.filter(PATIENT_MODEL.date_in >= s_utc, PATIENT_MODEL.date_in <= e_utc)
