@@ -1,0 +1,86 @@
+{
+  "department_code": "SURGICAL_ICU",
+  "items": [
+    {
+      "medicine_code": "INJ_SERUM_DEXTROSE_500ML",
+      "batch_no": "MIG-OPEN-20261207",
+      "source": "Migration Opening Stock",
+      "qty": 56,
+      "input_date": "2026-12-06",
+      "movement_date": "2026-12-05 17:00:00",
+      "note": "Migrated opening stock (row 1: Serum Dextrose ½ 500ml)"
+    },
+    {
+      "medicine_code": "INJ_SERUM_DEXTROSE_5_500ML",
+      "batch_no": "MIG-OPEN-20261207",
+      "source": "Migration Opening Stock",
+      "qty": 69,
+      "input_date": "2026-12-06",
+      "movement_date": "2026-12-05 17:00:00",
+      "note": "Migrated opening stock (row 2: Serum Dextrose 5% 500ml)"
+    },
+    {
+      "medicine_code": "INJ_SERUM_DEXTROSE_5_500ML",
+      "batch_no": "MIG-ADD-20261207",
+      "source": "Migration Added Stock",
+      "qty": 100,
+      "input_date": "2026-12-07",
+      "movement_date": "2026-12-07 01:00:00",
+      "note": "Migrated added stock (row 2: Serum Dextrose 5% 500ml)"
+    },
+    {
+      "medicine_code": "INJ_SERUM_DEXTROSE_10_500ML",
+      "batch_no": "MIG-OPEN-20261207",
+      "source": "Migration Opening Stock",
+      "qty": 10,
+      "input_date": "2026-12-06",
+      "movement_date": "2026-12-05 17:00:00",
+      "note": "Migrated opening stock (row 3: Serum Dextrose 10% 500ml)"
+    },
+    {
+      "medicine_code": "INJ_SERUM_DEXTROSE_10_500ML",
+      "batch_no": "MIG-ADD-20261207",
+      "source": "Migration Added Stock",
+      "qty": 20,
+      "input_date": "2026-12-07",
+      "movement_date": "2026-12-07 01:00:00",
+      "note": "Migrated added stock (row 3: Serum Dextrose 10% 500ml)"
+    },
+    {
+      "medicine_code": "INJ_SERUM_LACTATE_500ML",
+      "batch_no": "MIG-OPEN-20261207",
+      "source": "Migration Opening Stock",
+      "qty": 72,
+      "input_date": "2026-12-06",
+      "movement_date": "2026-12-05 17:00:00",
+      "note": "Migrated opening stock (row 4: Serum Lactate 500ml)"
+    },
+    {
+      "medicine_code": "INJ_SERUM_LACTATE_500ML",
+      "batch_no": "MIG-ADD-20261207",
+      "source": "Migration Added Stock",
+      "qty": 150,
+      "input_date": "2026-12-07",
+      "movement_date": "2026-12-07 01:00:00",
+      "note": "Migrated added stock (row 4: Serum Lactate 500ml)"
+    },
+    {
+      "medicine_code": "INJ_S_RUM_SALE_0_9_500ML",
+      "batch_no": "MIG-OPEN-20261207",
+      "source": "Migration Opening Stock",
+      "qty": 62,
+      "input_date": "2026-12-06",
+      "movement_date": "2026-12-05 17:00:00",
+      "note": "Migrated opening stock (row 7: Sérum Sale 0,9% 500ml)"
+    },
+    {
+      "medicine_code": "INJ_S_RUM_SALE_0_9_500ML",
+      "batch_no": "MIG-ADD-20261207",
+      "source": "Migration Added Stock",
+      "qty": 700,
+      "input_date": "2026-12-07",
+      "movement_date": "2026-12-07 01:00:00",
+      "note": "Migrated added stock (row 7: Sérum Sale 0,9% 500ml)"
+    }
+  ]
+}
