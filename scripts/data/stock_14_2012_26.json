@@ -1,0 +1,824 @@
+{
+  "department_code": "SURGICAL_ICU",
+  "items": [
+    {
+      "medicine_code": "INJ_ADR_NALINE_1MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 150,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 1: Adrénaline 1mg)"
+    },
+    {
+      "medicine_code": "INJ_ADR_NALINE_1MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 200,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 1: Adrénaline 1mg)"
+    },
+    {
+      "medicine_code": "INJ_AMIKACINE_500MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 83,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 4: Amikacine 500mg)"
+    },
+    {
+      "medicine_code": "INJ_AMIKACINE_500MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 30,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 4: Amikacine 500mg)"
+    },
+    {
+      "medicine_code": "INJ_AMIODARONE_150MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 10,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 5: Amiodarone 150mg)"
+    },
+    {
+      "medicine_code": "INJ_AMINOPLASMA_500ML",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 16,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 6: Aminoplasma 500ml)"
+    },
+    {
+      "medicine_code": "INJ_AMINOPLASMA_500ML",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 20,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 6: Aminoplasma 500ml)"
+    },
+    {
+      "medicine_code": "INJ_ATROPINE_1MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 49,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 8: Atropine 1mg)"
+    },
+    {
+      "medicine_code": "INJ_AUGMENTIN_1G",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 67,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 9: Augmentin 1g)"
+    },
+    {
+      "medicine_code": "INJ_BICARBONATE_DE_SODIUM_1G",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 18,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 10: Bicarbonate de sodium 1g)"
+    },
+    {
+      "medicine_code": "INJ_BICARBONATE_DE_SODIUM_1G",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 50,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 10: Bicarbonate de sodium 1g)"
+    },
+    {
+      "medicine_code": "INJ_BROMHEXINE_8MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 40,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 11: Bromhexine 8mg)"
+    },
+    {
+      "medicine_code": "INJ_BUTHYLHYOSCINE_20MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 33,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 13: Buthylhyoscine 20mg)"
+    },
+    {
+      "medicine_code": "INJ_CALCIUM_GLUCONATE_500MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 152,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 16: Calcium Gluconate 500mg)"
+    },
+    {
+      "medicine_code": "INJ_CALCIUM_GLUCONATE_500MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 120,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 16: Calcium Gluconate 500mg)"
+    },
+    {
+      "medicine_code": "INJ_CEFTRIAXONE_1G",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 125,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 17: Ceftriaxone 1g)"
+    },
+    {
+      "medicine_code": "INJ_CEFTRIAXONE_1G",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 300,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 17: Ceftriaxone 1g)"
+    },
+    {
+      "medicine_code": "INJ_CEFTAZIDIME_1G",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 21,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 18: Ceftazidime 1g)"
+    },
+    {
+      "medicine_code": "INJ_CEFTAZIDIME_1G",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 160,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 18: Ceftazidime 1g)"
+    },
+    {
+      "medicine_code": "INJ_CIMETIDINE_200MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 17,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 20: Cimetidine 200mg)"
+    },
+    {
+      "medicine_code": "INJ_CIMETIDINE_200MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 450,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 20: Cimetidine 200mg)"
+    },
+    {
+      "medicine_code": "INJ_CIPROFLOXACINE_200MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 14,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 21: Ciprofloxacine 200mg)"
+    },
+    {
+      "medicine_code": "INJ_CIPROFLOXACINE_200MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 60,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 21: Ciprofloxacine 200mg)"
+    },
+    {
+      "medicine_code": "INJ_CHLORPROMAZINE_50MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 26,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 22: Chlorpromazine 50mg)"
+    },
+    {
+      "medicine_code": "INJ_DEXAMETHASONE_4MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 115,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 24: Dexamethasone 4mg)"
+    },
+    {
+      "medicine_code": "INJ_DEXAMETHASONE_4MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 50,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 24: Dexamethasone 4mg)"
+    },
+    {
+      "medicine_code": "INJ_DOBUTAMINE_250MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 5,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 28: Dobutamine 250mg)"
+    },
+    {
+      "medicine_code": "INJ_DOPAMINE_200MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 43,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 29: Dopamine 200mg)"
+    },
+    {
+      "medicine_code": "INJ_DICYNONE_250MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 36,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 31: Etamsylate 250mg)"
+    },
+    {
+      "medicine_code": "INJ_FENTANYL_100_G",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 16,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 32: Fentanyl 100µg)"
+    },
+    {
+      "medicine_code": "INJ_FUROSEMIDE_20MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 70,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 33: Furosemide 20mg)"
+    },
+    {
+      "medicine_code": "INJ_GENTAMYCINE_80MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 54,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 34: Gentamycine 80mg)"
+    },
+    {
+      "medicine_code": "INJ_GLUCOSE_10ML",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 81,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 37: Glucose 10ml)"
+    },
+    {
+      "medicine_code": "INJ_GLUCOSE_10ML",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 400,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 37: Glucose 10ml)"
+    },
+    {
+      "medicine_code": "INJ_HEPARINE_5ML",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 1,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 39: Heparine 5ml)"
+    },
+    {
+      "medicine_code": "INJ_HYDRALAZINE_20MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 8,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 40: Hydralazine 20mg)"
+    },
+    {
+      "medicine_code": "INJ_HYDROCORTISONE_100MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 25,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 41: Hydrocortisone 100mg)"
+    },
+    {
+      "medicine_code": "INJ_HYDROCORTISONE_100MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 20,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 41: Hydrocortisone 100mg)"
+    },
+    {
+      "medicine_code": "INJ_INSULINE_ACTRAPIDE_20MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 3,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 42: Insuline Actrapide 20mg)"
+    },
+    {
+      "medicine_code": "INJ_KETAMINE_500MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 2,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 44: Ketamine 500mg)"
+    },
+    {
+      "medicine_code": "INJ_HEPAGART_10ML",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 4,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 45: L-Ornithine L-Aspartate 10ml)"
+    },
+    {
+      "medicine_code": "INJ_LEVOFLXACINE_500ML",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 20,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 47: Levoflxacine 500ml)"
+    },
+    {
+      "medicine_code": "INJ_LEVOFLXACINE_500ML",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 15,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 47: Levoflxacine 500ml)"
+    },
+    {
+      "medicine_code": "INJ_LIDOCAINE_2",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 1,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 48: Lidocaine 2%)"
+    },
+    {
+      "medicine_code": "INJ_LIDOCAINE_2",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 2,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 48: Lidocaine 2%)"
+    },
+    {
+      "medicine_code": "INJ_LIPOFUNDINE_500ML",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 16,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 50: Lipofundine 500ml)"
+    },
+    {
+      "medicine_code": "INJ_LOVENOX_0_4ML",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 29,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 51: Lovenox 0.4ml)"
+    },
+    {
+      "medicine_code": "INJ_MAGNESIUM_AMPOULE_2ML",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 18,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 53: Magnesium ampoule 2ml)"
+    },
+    {
+      "medicine_code": "INJ_MERONEM_1G",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 4,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 55: Meronem 1g)"
+    },
+    {
+      "medicine_code": "INJ_METOCLOPRAMIDE_10MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 19,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 57: Metoclopramide 10mg)"
+    },
+    {
+      "medicine_code": "INJ_METOCLOPRAMIDE_10MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 70,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 57: Metoclopramide 10mg)"
+    },
+    {
+      "medicine_code": "INJ_M_TRONIDAZOLE_100ML",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 14,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 58: Métronidazole 100ml)"
+    },
+    {
+      "medicine_code": "INJ_M_TRONIDAZOLE_100ML",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 300,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 58: Métronidazole 100ml)"
+    },
+    {
+      "medicine_code": "INJ_MIDAZOLAM_5MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 74,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 59: Midazolam 5mg)"
+    },
+    {
+      "medicine_code": "INJ_MIDAZOLAM_5MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 80,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 59: Midazolam 5mg)"
+    },
+    {
+      "medicine_code": "INJ_MORPHINE_10MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 5,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 60: Morphine 10mg)"
+    },
+    {
+      "medicine_code": "INJ_MORPHINE_10MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 20,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 60: Morphine 10mg)"
+    },
+    {
+      "medicine_code": "INJ_MOXIFLOXACINE_500ML",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 7,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 61: Moxifloxacine 500ml)"
+    },
+    {
+      "medicine_code": "INJ_NACL_2G",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 22,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 62: NaCl 2g)"
+    },
+    {
+      "medicine_code": "INJ_NACL_2G",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 30,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 62: NaCl 2g)"
+    },
+    {
+      "medicine_code": "INJ_NICARDIPINE_10MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 8,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 64: Nicardipine 10mg)"
+    },
+    {
+      "medicine_code": "INJ_NICARDIPINE_10MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 60,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 64: Nicardipine 10mg)"
+    },
+    {
+      "medicine_code": "INJ_NORADRENALINE_2MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 1,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 66: Noradrenaline 2mg)"
+    },
+    {
+      "medicine_code": "INJ_NORADRENALINE_8MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 83,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 67: Noradrenaline 8mg)"
+    },
+    {
+      "medicine_code": "INJ_NORADRENALINE_8MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 50,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 67: Noradrenaline 8mg)"
+    },
+    {
+      "medicine_code": "INJ_OCTREOTIDE_1ML",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 1,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 69: Octreotide 1ml)"
+    },
+    {
+      "medicine_code": "INJ_OMEPRAZOL_40MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 36,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 70: Omeprazol 40mg)"
+    },
+    {
+      "medicine_code": "INJ_OMEPRAZOL_40MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 20,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 70: Omeprazol 40mg)"
+    },
+    {
+      "medicine_code": "INJ_PARAC_TAMOL_300MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 151,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 71: Paracétamol 300mg)"
+    },
+    {
+      "medicine_code": "INJ_PARAC_TAMOL_300MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 1300,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 71: Paracétamol 300mg)"
+    },
+    {
+      "medicine_code": "INJ_PARAC_TAMOL_1G",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 23,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 72: Paracétamol 1g)"
+    },
+    {
+      "medicine_code": "INJ_PARAC_TAMOL_1G",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 15,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 72: Paracétamol 1g)"
+    },
+    {
+      "medicine_code": "INJ_PLASMA_SUBSTITUTE_500ML",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 3,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 75: Plasma Substitute 500ml)"
+    },
+    {
+      "medicine_code": "INJ_POTASSIUM_CHLORIDE_1G",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 46,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 76: Potassium chloride 1g)"
+    },
+    {
+      "medicine_code": "INJ_POTASSIUM_CHLORIDE_1G",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 50,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 76: Potassium chloride 1g)"
+    },
+    {
+      "medicine_code": "INJ_POVIDONE_IODINE_0_1",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 6,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 77: Povidone Iodine 10%)"
+    },
+    {
+      "medicine_code": "INJ_POVIDONE_IODINE_0_1",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 7,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 77: Povidone Iodine 10%)"
+    },
+    {
+      "medicine_code": "INJ_PROPOFOL_200ML",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 17,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 78: Propofol 200ml)"
+    },
+    {
+      "medicine_code": "INJ_SALBUTAMOL_SPRAY",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 1,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 79: Salbutamol Spray)"
+    },
+    {
+      "medicine_code": "INJ_SALBUTAMOL_NEBULISER_1ML",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 35,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 80: Salbutamol Nebuliser 1ml)"
+    },
+    {
+      "medicine_code": "INJ_SUXAMETHAONIUM_100MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 15,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 83: Suxamethaonium 100mg)"
+    },
+    {
+      "medicine_code": "INJ_THIOPENTAL_1G",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 39,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 85: Thiopental 1g)"
+    },
+    {
+      "medicine_code": "INJ_THIOPENTAL_1G",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 10,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 85: Thiopental 1g)"
+    },
+    {
+      "medicine_code": "INJ_TRAMADOL_AMPOULE_100MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 60,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 86: Tramadol ampoule 100mg)"
+    },
+    {
+      "medicine_code": "INJ_TRAMADOL_AMPOULE_100MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 600,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 86: Tramadol ampoule 100mg)"
+    },
+    {
+      "medicine_code": "INJ_TRANEXAMIC_ACID_500MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 94,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 87: Tranexamic Acid 500mg)"
+    },
+    {
+      "medicine_code": "INJ_TRANEXAMIC_ACID_500MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 70,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 87: Tranexamic Acid 500mg)"
+    },
+    {
+      "medicine_code": "INJ_NORCURON_10MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 5,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 90: Vecuronium 10mg)"
+    },
+    {
+      "medicine_code": "INJ_VITAMINE_K1_100MG",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 12,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 93: Vitamine K1 100mg)"
+    },
+    {
+      "medicine_code": "INJ_VITAMINE_K1_100MG",
+      "batch_no": "MIG-ADD-20261214",
+      "source": "Migration Added Stock",
+      "qty": 50,
+      "input_date": "2026-12-14",
+      "movement_date": "2026-12-14 01:00:00",
+      "note": "Migrated added stock (row 93: Vitamine K1 100mg)"
+    },
+    {
+      "medicine_code": "INJ_XYLOCAINE_GEL_2",
+      "batch_no": "MIG-OPEN-20261214",
+      "source": "Migration Opening Stock",
+      "qty": 1,
+      "input_date": "2026-12-13",
+      "movement_date": "2026-12-12 17:00:00",
+      "note": "Migrated opening stock (row 94: Xylocaine Gel 2%)"
+    }
+  ]
+}
