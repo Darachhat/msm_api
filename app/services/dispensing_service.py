@@ -1032,7 +1032,6 @@ class DispensingService:
         prev_records = y_query.all()
 
         dispense_dt      = utc_now_naive() if day_d == today_d else (t_start + timedelta(minutes=1))
-        today_stock_d    = date.today()
         created_count    = 0
         touched_patients = set()
         skipped          = []
@@ -1047,29 +1046,6 @@ class DispensingService:
                 med = it.medicine
                 if not med or med.status_code != STATUS_CODE_ENUM.ACTIVE.value or med.deleted_datetime is not None:
                     continue
-                avail = (
-                    session.query(func.coalesce(func.sum(STOCK_BATCH_MODEL.remaining_qty), 0))
-                    .filter(
-                        STOCK_BATCH_MODEL.medicine_id == med.id
-                        , STOCK_BATCH_MODEL.department_code == src.department_code
-                        , STOCK_BATCH_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
-                        , STOCK_BATCH_MODEL.deleted_datetime.is_(None)
-                        , STOCK_BATCH_MODEL.remaining_qty > 0
-                        , or_(
-                            STOCK_BATCH_MODEL.expire_date.is_(None)
-                            , STOCK_BATCH_MODEL.expire_date >= today_stock_d
-                        )
-                    )
-                    .scalar()
-                ) or Decimal("0")
-                if avail < (it.quantity or Decimal("0")):
-                    skipped.append({
-                        "date": str(day_d),
-                        "patient_name": src.patient_name,
-                        "medicine_name": med.name,
-                        "reason": f"Insufficient stock (available: {avail}, needed: {it.quantity})",
-                    })
-                    continue
                 usable_items.append((it, med))
 
             if not usable_items:
@@ -1077,6 +1053,7 @@ class DispensingService:
 
             new_rec = PATIENT_DISPENSING_MODEL(
                 patient_id             = src.patient_id
+                , admission_id         = src.admission_id
                 , dispense_date        = dispense_dt
                 , department_code      = src.department_code
                 , category_code        = usable_items[0][1].category_code
