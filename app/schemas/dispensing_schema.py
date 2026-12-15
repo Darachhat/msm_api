@@ -95,9 +95,10 @@ class DispensingLineResponse(BaseModel):
     dosage           : Optional[str]  = None
     category_code    : Optional[str]  = None
     is_narcotic      : bool           = False
-    patient_id       : Optional[UUID] = None
-    admission_id     : Optional[UUID] = None
-    patient_name     : str
+    patient_id            : Optional[UUID] = None
+    admission_id          : Optional[UUID] = None
+    patient_name          : str
+    patient_is_discharged : bool           = False
     sex              : Optional[str]  = None
     age              : Optional[str]  = None
     diagnostic       : Optional[str]  = None
@@ -160,8 +161,9 @@ class DispensingResponse(BaseModel):
     dispense_date    : datetime
     department_code  : str
     category_code    : str
-    patient_no       : Optional[int]  = None
-    patient_name     : str
+    patient_no            : Optional[int]  = None
+    patient_name          : str
+    patient_is_discharged : bool           = False
     age              : Optional[str]  = None
     sex              : Optional[str]  = None
     diagnostic       : Optional[str]  = None

@@ -244,8 +244,9 @@ class DispensingService:
             , dispense_date    = record.dispense_date
             , department_code  = record.department_code
             , category_code    = record.category_code
-            , patient_no       = record.patient_no
-            , patient_name     = p.full_name if p else record.patient_name
+            , patient_no            = record.patient_no
+            , patient_name          = p.full_name if p else record.patient_name
+            , patient_is_discharged = bool(p.date_out) if p else False
             , age              = p.age if p else record.age
             , sex              = p.sex if p else record.sex
             , diagnostic       = p.diagnostic if p else record.diagnostic
@@ -285,9 +286,10 @@ class DispensingService:
             , dosage           = m.dosage if m else None
             , category_code    = m.category_code if m else None
             , is_narcotic      = bool(m.is_narcotic) if m else False
-            , patient_id       = d.patient_id if d else None
-            , admission_id     = d.admission_id if d else None
-            , patient_name     = p.full_name if p else (d.patient_name if d else "")
+            , patient_id            = d.patient_id if d else None
+            , admission_id          = d.admission_id if d else None
+            , patient_name          = p.full_name if p else (d.patient_name if d else "")
+            , patient_is_discharged = bool(p.date_out) if p else False
             , sex              = p.sex if p else (d.sex if d else None)
             , age              = p.age if p else (d.age if d else None)
             , diagnostic       = p.diagnostic if p else (d.diagnostic if d else None)
@@ -326,6 +328,11 @@ class DispensingService:
             raise HTTPException(
                 status_code = status.HTTP_404_NOT_FOUND
                 , detail    = "Patient not found."
+            )
+        if patient.date_out is not None:
+            raise HTTPException(
+                status_code = status.HTTP_400_BAD_REQUEST
+                , detail    = "Cannot record usage for a discharged patient. Please re-admit the patient first."
             )
 
         resolved_items: List[Tuple[DispensingItemInput, MEDICINE_MODEL]] = []
@@ -1306,6 +1313,11 @@ class DispensingService:
                 raise HTTPException(
                     status_code = status.HTTP_404_NOT_FOUND
                     , detail    = "Patient not found."
+                )
+            if p.date_out is not None:
+                raise HTTPException(
+                    status_code = status.HTTP_400_BAD_REQUEST
+                    , detail    = "Cannot record usage for a discharged patient. Please re-admit the patient first."
                 )
             patient_name     = patient_name or p.full_name
             age              = age or p.age
