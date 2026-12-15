@@ -459,8 +459,9 @@ class DispensingService:
         , department_code : Optional[str]  = None
         , limit           : int            = 50
         , offset          : int            = 0
-        , day_start_time  : str            = "00:00"
+        , day_start_time  : Optional[str]  = None
     ) -> Tuple[List[DispensingLineResponse], int]:
+        effective_day_start = day_start_time or cls._day_start_time(session, "USAGE_LIST")
         query = (
             session.query(PATIENT_DISPENSING_ITEM_MODEL)
             .join(
@@ -483,13 +484,13 @@ class DispensingService:
             )
         )
         if start_date and end_date:
-            s_utc, e_utc = phnom_penh_cutoff_utc_bounds(start_date, end_date, day_start_time)
+            s_utc, e_utc = phnom_penh_cutoff_utc_bounds(start_date, end_date, effective_day_start)
             query = query.filter(PATIENT_DISPENSING_MODEL.dispense_date >= s_utc, PATIENT_DISPENSING_MODEL.dispense_date < e_utc)
         elif start_date:
-            s_utc, _ = phnom_penh_cutoff_utc_bounds(start_date, None, day_start_time)
+            s_utc, _ = phnom_penh_cutoff_utc_bounds(start_date, None, effective_day_start)
             query = query.filter(PATIENT_DISPENSING_MODEL.dispense_date >= s_utc)
         elif end_date:
-            _, e_utc = phnom_penh_cutoff_utc_bounds(end_date, None, day_start_time)
+            _, e_utc = phnom_penh_cutoff_utc_bounds(end_date, None, effective_day_start)
             query = query.filter(PATIENT_DISPENSING_MODEL.dispense_date < e_utc)
         if patient_id:
             query = query.filter(PATIENT_DISPENSING_MODEL.patient_id == patient_id)
@@ -923,16 +924,19 @@ class DispensingService:
 
 
     @staticmethod
-    def _day_start_time(session: Session) -> str:
-        row = (
-            session.query(REPORT_TYPE_MODEL.day_start_time)
-            .filter(
-                REPORT_TYPE_MODEL.code == "DAILY_USAGE"
-                , REPORT_TYPE_MODEL.deleted_datetime.is_(None)
+    def _day_start_time(session: Session, report_code: str = "DAILY_USAGE") -> str:
+        for code in (report_code, "DAILY_USAGE") if report_code != "DAILY_USAGE" else ("DAILY_USAGE",):
+            row = (
+                session.query(REPORT_TYPE_MODEL.day_start_time)
+                .filter(
+                    REPORT_TYPE_MODEL.code == code
+                    , REPORT_TYPE_MODEL.deleted_datetime.is_(None)
+                )
+                .first()
             )
-            .first()
-        )
-        return (row[0] if row and row[0] else "00:00")
+            if row and row[0]:
+                return row[0]
+        return "00:00"
 
 
     @classmethod
@@ -1386,8 +1390,9 @@ class DispensingService:
         , department_code : Optional[str]  = None
         , limit           : int            = 100
         , offset          : int            = 0
-        , day_start_time  : str            = "00:00"
+        , day_start_time  : Optional[str]  = None
     ) -> Tuple[List[DispensingResponse], int]:
+        effective_day_start = day_start_time or cls._day_start_time(session, "USAGE_LIST")
         query = (
             session.query(PATIENT_DISPENSING_MODEL)
             .options(
@@ -1404,13 +1409,13 @@ class DispensingService:
             )
         )
         if start_date and end_date:
-            s_utc, e_utc = phnom_penh_cutoff_utc_bounds(start_date, end_date, day_start_time)
+            s_utc, e_utc = phnom_penh_cutoff_utc_bounds(start_date, end_date, effective_day_start)
             query = query.filter(PATIENT_DISPENSING_MODEL.dispense_date >= s_utc, PATIENT_DISPENSING_MODEL.dispense_date < e_utc)
         elif start_date:
-            s_utc, _ = phnom_penh_cutoff_utc_bounds(start_date, None, day_start_time)
+            s_utc, _ = phnom_penh_cutoff_utc_bounds(start_date, None, effective_day_start)
             query = query.filter(PATIENT_DISPENSING_MODEL.dispense_date >= s_utc)
         elif end_date:
-            _, e_utc = phnom_penh_cutoff_utc_bounds(end_date, None, day_start_time)
+            _, e_utc = phnom_penh_cutoff_utc_bounds(end_date, None, effective_day_start)
             query = query.filter(PATIENT_DISPENSING_MODEL.dispense_date < e_utc)
         if patient_id:
             query = query.filter(PATIENT_DISPENSING_MODEL.patient_id == patient_id)
