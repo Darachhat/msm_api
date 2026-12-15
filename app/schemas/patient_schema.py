@@ -21,6 +21,7 @@ class DischargeTypeResponse(BaseModel):
 
 class PatientCreate(BaseModel):
     patient_code        : Optional[str]      = None
+    bed_no              : Optional[str]      = Field(None, max_length = 50)
     full_name           : str                = Field(..., min_length = 1, max_length = 255)
     sex                 : Optional[str]      = None
     age                 : Optional[str]      = None
@@ -34,6 +35,7 @@ class PatientCreate(BaseModel):
 
 class PatientReadmit(BaseModel):
     date_in    : datetime      = Field(default_factory = utc_now_naive)
+    bed_no     : Optional[str] = Field(None, max_length = 50)
     diagnostic : Optional[str] = None
     age        : Optional[str] = None
     note       : Optional[str] = None
@@ -43,6 +45,7 @@ class PatientAdmissionResponse(BaseModel):
     id                     : UUID
     patient_id             : UUID
     admission_no           : int
+    bed_no                 : Optional[str]      = None
     diagnostic             : Optional[str]      = None
     age                    : Optional[str]      = None
     date_in                : datetime
@@ -59,6 +62,7 @@ class PatientAdmissionResponse(BaseModel):
 
 class PatientUpdate(BaseModel):
     patient_code        : Optional[str]      = None
+    bed_no              : Optional[str]      = Field(None, max_length = 50)
     full_name           : Optional[str]      = None
     sex                 : Optional[str]      = None
     age                 : Optional[str]      = None
@@ -72,6 +76,7 @@ class PatientUpdate(BaseModel):
 
 class PatientReadmit(BaseModel):
     date_in    : datetime      = Field(default_factory = utc_now_naive)
+    bed_no     : Optional[str] = Field(None, max_length = 50)
     diagnostic : Optional[str] = None
     age        : Optional[str] = None
     note       : Optional[str] = None
@@ -81,6 +86,7 @@ class PatientAdmissionResponse(BaseModel):
     id                     : UUID
     patient_id             : UUID
     admission_no           : int
+    bed_no                 : Optional[str]      = None
     diagnostic             : Optional[str]      = None
     age                    : Optional[str]      = None
     date_in                : datetime
@@ -99,6 +105,7 @@ class PatientAdmissionResponse(BaseModel):
 class PatientResponse(BaseModel):
     id                     : UUID
     patient_code           : Optional[str]      = None
+    bed_no                 : Optional[str]      = None
     full_name              : str
     sex                    : Optional[str]      = None
     age                    : Optional[str]      = None

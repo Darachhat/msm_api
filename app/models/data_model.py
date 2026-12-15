@@ -91,6 +91,7 @@ class PATIENT_MODEL(Base):
 
     id           : Mapped[uuid.UUID]     = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     patient_code : Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    bed_no       : Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     full_name    : Mapped[str]           = mapped_column(String(255), nullable=False, index=True)
     sex          : Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     age          : Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
@@ -115,6 +116,7 @@ class PATIENT_ADMISSION_MODEL(Base):
     id                  : Mapped[uuid.UUID]          = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     patient_id          : Mapped[uuid.UUID]          = mapped_column(UUID(as_uuid=True), ForeignKey("data.patient.id", ondelete="CASCADE"), nullable=False, index=True)
     admission_no        : Mapped[int]                = mapped_column(SmallInteger, nullable=False, default=1)
+    bed_no              : Mapped[Optional[str]]      = mapped_column(String(50), nullable=True)
     diagnostic          : Mapped[Optional[str]]      = mapped_column(Text, nullable=True)
     age                 : Mapped[Optional[str]]      = mapped_column(String(20), nullable=True)
     date_in             : Mapped[datetime]           = mapped_column(DateTime, nullable=False, default=utc_now_naive)
@@ -264,6 +266,40 @@ class STOCK_MOVEMENT_MODEL(Base):
 
     medicine        : Mapped[Optional["MEDICINE_MODEL"]]                = relationship("MEDICINE_MODEL", foreign_keys=[medicine_id])
     batch           : Mapped[Optional["STOCK_BATCH_MODEL"]]             = relationship("STOCK_BATCH_MODEL", foreign_keys=[batch_id])
+    dispensing_item : Mapped[Optional["PATIENT_DISPENSING_ITEM_MODEL"]] = relationship("PATIENT_DISPENSING_ITEM_MODEL", foreign_keys=[dispensing_item_id])
+
+
+class STOCK_BORROW_MODEL(Base):
+    """data.stock_borrow — Borrowed / out-of-stock medicine usage tracked separately from department stock."""
+
+    __tablename__  = "stock_borrow"
+    __table_args__ = {"schema": "data"}
+
+    id                 : Mapped[uuid.UUID]           = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    department_code    : Mapped[str]                 = mapped_column(
+        String(50)
+        , ForeignKey("base_data.department.code")
+        , nullable = False
+    )
+    medicine_id        : Mapped[uuid.UUID]           = mapped_column(
+        UUID(as_uuid=True)
+        , ForeignKey("base_data.medicine.id")
+        , nullable = False
+    )
+    dispensing_item_id : Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True)
+        , ForeignKey("data.patient_dispensing_item.id", ondelete="SET NULL")
+        , nullable = True
+    )
+    borrowed_from      : Mapped[Optional[str]]       = mapped_column(String(255), nullable=True)
+    quantity           : Mapped[Decimal]             = mapped_column(Numeric(12, 2), nullable=False, default=0)
+    returned_qty       : Mapped[Decimal]             = mapped_column(Numeric(12, 2), nullable=False, default=0)
+    borrow_status      : Mapped[str]                 = mapped_column(String(20), nullable=False, default="BORROWED")
+    borrow_date        : Mapped[datetime]            = mapped_column(DateTime, nullable=False, default=utc_now_naive, index=True)
+    returned_date      : Mapped[Optional[datetime]]  = mapped_column(DateTime, nullable=True)
+    note               : Mapped[Optional[str]]       = mapped_column(Text, nullable=True)
+
+    medicine        : Mapped[Optional["MEDICINE_MODEL"]]                = relationship("MEDICINE_MODEL", foreign_keys=[medicine_id])
     dispensing_item : Mapped[Optional["PATIENT_DISPENSING_ITEM_MODEL"]] = relationship("PATIENT_DISPENSING_ITEM_MODEL", foreign_keys=[dispensing_item_id])
 
 

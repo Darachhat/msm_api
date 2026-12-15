@@ -24,6 +24,7 @@ from app.models.data_model      import (
     , PATIENT_DISPENSING_MODEL
     , PATIENT_MODEL
     , STOCK_BATCH_MODEL
+    , STOCK_BORROW_MODEL
     , STOCK_LEDGER_MODEL
     , STOCK_MOVEMENT_MODEL
     , USER_MODEL
@@ -142,9 +143,10 @@ class DispensingService:
         , dispensing_item_id : UUID
         , note               : Optional[str]
         , username           : str
-    ) -> None:
+    ) -> Decimal:
         """Deduct quantity from usable batches ordered by earliest expire_date first (FEFO).
-        Any remaining quantity when stock is insufficient is recorded without a batch (borrowed)."""
+        Any remaining quantity when stock is insufficient is recorded in data.stock_borrow.
+        Returns the quantity deducted from department stock batches."""
         today   = date.today()
         batches = (
             session.query(STOCK_BATCH_MODEL)
@@ -196,18 +198,18 @@ class DispensingService:
 
         if remaining_to_deduct > 0:
             session.add(
-                STOCK_MOVEMENT_MODEL(
+                STOCK_BORROW_MODEL(
                     department_code      = department_code
                     , medicine_id        = med.id
-                    , batch_id           = None
                     , dispensing_item_id = dispensing_item_id
-                    , movement_type      = "USAGE"
-                    , movement_date      = dispense_date
                     , quantity           = remaining_to_deduct
+                    , borrow_date        = dispense_date
                     , note               = note or "Borrowed / out-of-stock usage"
                     , created_by         = username
                 )
             )
+
+        return quantity - remaining_to_deduct
 
 
     @staticmethod
@@ -387,7 +389,7 @@ class DispensingService:
             session.add(line)
             session.flush()
 
-            cls._deduct_fefo(
+            stock_deducted = cls._deduct_fefo(
                 session              = session
                 , department_code    = payload.department_code
                 , med                = med
@@ -397,14 +399,15 @@ class DispensingService:
                 , note               = line.note
                 , username           = username
             )
-            cls._sync_stock_usage(
-                session           = session
-                , stock_date      = dispense_date
-                , department_code = payload.department_code
-                , medicine_id     = med.id
-                , delta_qty       = item_in.quantity
-                , username        = username
-            )
+            if stock_deducted > 0:
+                cls._sync_stock_usage(
+                    session           = session
+                    , stock_date      = dispense_date
+                    , department_code = payload.department_code
+                    , medicine_id     = med.id
+                    , delta_qty       = stock_deducted
+                    , username        = username
+                )
 
         NotificationService.log(
             session
@@ -533,8 +536,10 @@ class DispensingService:
             .with_for_update()
             .all()
         )
+        restored_stock = Decimal("0")
         for mv in movements:
             if mv.batch_id:
+                restored_stock += mv.quantity or Decimal("0")
                 batch = (
                     session.query(STOCK_BATCH_MODEL)
                     .filter(STOCK_BATCH_MODEL.id == mv.batch_id)
@@ -549,13 +554,27 @@ class DispensingService:
             mv.deleted_by       = username
             mv.deleted_datetime = now_utc
 
-        if item.dispensing:
+        borrows = (
+            session.query(STOCK_BORROW_MODEL)
+            .filter(
+                STOCK_BORROW_MODEL.dispensing_item_id == item.id
+                , STOCK_BORROW_MODEL.deleted_datetime.is_(None)
+            )
+            .with_for_update()
+            .all()
+        )
+        for sb in borrows:
+            sb.status_code      = STATUS_CODE_ENUM.DELETED.value
+            sb.deleted_by       = username
+            sb.deleted_datetime = now_utc
+
+        if item.dispensing and restored_stock > 0:
             cls._sync_stock_usage(
                 session           = session
                 , stock_date      = item.dispensing.dispense_date
                 , department_code = item.dispensing.department_code
                 , medicine_id     = item.medicine_id
-                , delta_qty       = -(item.quantity or Decimal("0"))
+                , delta_qty       = -restored_stock
                 , username        = username
             )
 
@@ -656,8 +675,10 @@ class DispensingService:
                 .with_for_update()
                 .all()
             )
+            old_stock_used = Decimal("0")
             for mv in old_movements:
                 if mv.batch_id:
+                    old_stock_used += mv.quantity or Decimal("0")
                     batch = (
                         session.query(STOCK_BATCH_MODEL)
                         .filter(STOCK_BATCH_MODEL.id == mv.batch_id)
@@ -671,18 +692,34 @@ class DispensingService:
                 mv.status_code      = STATUS_CODE_ENUM.DELETED.value
                 mv.deleted_by       = username
                 mv.deleted_datetime = now_utc
-            cls._sync_stock_usage(
-                session           = session
-                , stock_date      = item.dispensing.dispense_date
-                , department_code = item.dispensing.department_code
-                , medicine_id     = item.medicine_id
-                , delta_qty       = -old_qty
-                , username        = username
+
+            old_borrows = (
+                session.query(STOCK_BORROW_MODEL)
+                .filter(
+                    STOCK_BORROW_MODEL.dispensing_item_id == item.id
+                    , STOCK_BORROW_MODEL.deleted_datetime.is_(None)
+                )
+                .with_for_update()
+                .all()
             )
+            for sb in old_borrows:
+                sb.status_code      = STATUS_CODE_ENUM.DELETED.value
+                sb.deleted_by       = username
+                sb.deleted_datetime = now_utc
+
+            if old_stock_used > 0:
+                cls._sync_stock_usage(
+                    session           = session
+                    , stock_date      = item.dispensing.dispense_date
+                    , department_code = item.dispensing.department_code
+                    , medicine_id     = item.medicine_id
+                    , delta_qty       = -old_stock_used
+                    , username        = username
+                )
 
             item.medicine_id = new_med.id
             item.medicine    = new_med
-            cls._deduct_fefo(
+            new_stock_deducted = cls._deduct_fefo(
                 session              = session
                 , department_code    = item.dispensing.department_code
                 , med                = new_med
@@ -692,18 +729,19 @@ class DispensingService:
                 , note               = payload.note if payload.note is not None else item.note
                 , username           = username
             )
-            cls._sync_stock_usage(
-                session           = session
-                , stock_date      = item.dispensing.dispense_date
-                , department_code = item.dispensing.department_code
-                , medicine_id     = new_med.id
-                , delta_qty       = new_qty
-                , username        = username
-            )
+            if new_stock_deducted > 0:
+                cls._sync_stock_usage(
+                    session           = session
+                    , stock_date      = item.dispensing.dispense_date
+                    , department_code = item.dispensing.department_code
+                    , medicine_id     = new_med.id
+                    , delta_qty       = new_stock_deducted
+                    , username        = username
+                )
         else:
             delta = new_qty - old_qty
             if delta > 0:
-                cls._deduct_fefo(
+                added_stock_deducted = cls._deduct_fefo(
                     session              = session
                     , department_code    = item.dispensing.department_code
                     , med                = item.medicine
@@ -713,62 +751,94 @@ class DispensingService:
                     , note               = payload.note if payload.note is not None else item.note
                     , username           = username
                 )
-                cls._sync_stock_usage(
-                    session           = session
-                    , stock_date      = item.dispensing.dispense_date
-                    , department_code = item.dispensing.department_code
-                    , medicine_id     = item.medicine_id
-                    , delta_qty       = delta
-                    , username        = username
-                )
+                if added_stock_deducted > 0:
+                    cls._sync_stock_usage(
+                        session           = session
+                        , stock_date      = item.dispensing.dispense_date
+                        , department_code = item.dispensing.department_code
+                        , medicine_id     = item.medicine_id
+                        , delta_qty       = added_stock_deducted
+                        , username        = username
+                    )
             elif delta < 0:
                 to_restore = -delta
-                movements  = (
-                    session.query(STOCK_MOVEMENT_MODEL)
+                borrows    = (
+                    session.query(STOCK_BORROW_MODEL)
                     .filter(
-                        STOCK_MOVEMENT_MODEL.dispensing_item_id == item.id
-                        , STOCK_MOVEMENT_MODEL.movement_type == "USAGE"
-                        , STOCK_MOVEMENT_MODEL.deleted_datetime.is_(None)
+                        STOCK_BORROW_MODEL.dispensing_item_id == item.id
+                        , STOCK_BORROW_MODEL.deleted_datetime.is_(None)
                     )
-                    .order_by(STOCK_MOVEMENT_MODEL.created_datetime.desc())
+                    .order_by(STOCK_BORROW_MODEL.created_datetime.desc())
                     .with_for_update()
                     .all()
                 )
-                for mv in movements:
+                for sb in borrows:
                     if to_restore <= 0:
                         break
-                    mv_qty = mv.quantity or Decimal("0")
-                    give_back = min(mv_qty, to_restore)
+                    sb_qty    = sb.quantity or Decimal("0")
+                    give_back = min(sb_qty, to_restore)
                     if give_back <= 0:
                         continue
-                    if mv.batch_id:
-                        batch = (
-                            session.query(STOCK_BATCH_MODEL)
-                            .filter(STOCK_BATCH_MODEL.id == mv.batch_id)
-                            .with_for_update()
-                            .first()
-                        )
-                        if batch:
-                            batch.remaining_qty    = (batch.remaining_qty or Decimal("0")) + give_back
-                            batch.updated_by       = username
-                            batch.updated_datetime = now_utc
-                    if give_back >= mv_qty:
-                        mv.status_code      = STATUS_CODE_ENUM.DELETED.value
-                        mv.deleted_by       = username
-                        mv.deleted_datetime = now_utc
+                    if give_back >= sb_qty:
+                        sb.status_code      = STATUS_CODE_ENUM.DELETED.value
+                        sb.deleted_by       = username
+                        sb.deleted_datetime = now_utc
                     else:
-                        mv.quantity         = mv_qty - give_back
-                        mv.updated_by       = username
-                        mv.updated_datetime = now_utc
+                        sb.quantity         = sb_qty - give_back
+                        sb.updated_by       = username
+                        sb.updated_datetime = now_utc
                     to_restore -= give_back
-                cls._sync_stock_usage(
-                    session           = session
-                    , stock_date      = item.dispensing.dispense_date
-                    , department_code = item.dispensing.department_code
-                    , medicine_id     = item.medicine_id
-                    , delta_qty       = delta
-                    , username        = username
-                )
+
+                restored_stock = Decimal("0")
+                if to_restore > 0:
+                    movements  = (
+                        session.query(STOCK_MOVEMENT_MODEL)
+                        .filter(
+                            STOCK_MOVEMENT_MODEL.dispensing_item_id == item.id
+                            , STOCK_MOVEMENT_MODEL.movement_type == "USAGE"
+                            , STOCK_MOVEMENT_MODEL.deleted_datetime.is_(None)
+                        )
+                        .order_by(STOCK_MOVEMENT_MODEL.created_datetime.desc())
+                        .with_for_update()
+                        .all()
+                    )
+                    for mv in movements:
+                        if to_restore <= 0:
+                            break
+                        mv_qty = mv.quantity or Decimal("0")
+                        give_back = min(mv_qty, to_restore)
+                        if give_back <= 0:
+                            continue
+                        if mv.batch_id:
+                            restored_stock += give_back
+                            batch = (
+                                session.query(STOCK_BATCH_MODEL)
+                                .filter(STOCK_BATCH_MODEL.id == mv.batch_id)
+                                .with_for_update()
+                                .first()
+                            )
+                            if batch:
+                                batch.remaining_qty    = (batch.remaining_qty or Decimal("0")) + give_back
+                                batch.updated_by       = username
+                                batch.updated_datetime = now_utc
+                        if give_back >= mv_qty:
+                            mv.status_code      = STATUS_CODE_ENUM.DELETED.value
+                            mv.deleted_by       = username
+                            mv.deleted_datetime = now_utc
+                        else:
+                            mv.quantity         = mv_qty - give_back
+                            mv.updated_by       = username
+                            mv.updated_datetime = now_utc
+                        to_restore -= give_back
+                if restored_stock > 0:
+                    cls._sync_stock_usage(
+                        session           = session
+                        , stock_date      = item.dispensing.dispense_date
+                        , department_code = item.dispensing.department_code
+                        , medicine_id     = item.medicine_id
+                        , delta_qty       = -restored_stock
+                        , username        = username
+                    )
 
         item.quantity         = new_qty
         if payload.note is not None:
@@ -1037,7 +1107,7 @@ class DispensingService:
                 )
                 session.add(new_line)
                 session.flush()
-                cls._deduct_fefo(
+                stock_deducted = cls._deduct_fefo(
                     session              = session
                     , department_code    = src.department_code
                     , med                = med
@@ -1047,14 +1117,15 @@ class DispensingService:
                     , note               = new_line.note
                     , username           = username
                 )
-                cls._sync_stock_usage(
-                    session           = session
-                    , stock_date      = dispense_dt
-                    , department_code = src.department_code
-                    , medicine_id     = med.id
-                    , delta_qty       = it.quantity
-                    , username        = username
-                )
+                if stock_deducted > 0:
+                    cls._sync_stock_usage(
+                        session           = session
+                        , stock_date      = dispense_dt
+                        , department_code = src.department_code
+                        , medicine_id     = med.id
+                        , delta_qty       = stock_deducted
+                        , username        = username
+                    )
                 created_count += 1
 
             if src.patient_id:

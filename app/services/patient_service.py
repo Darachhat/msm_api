@@ -146,6 +146,7 @@ class PatientService:
         return PatientResponse(
             id                       = patient.id
             , patient_code           = patient.patient_code
+            , bed_no                 = patient.bed_no
             , full_name              = patient.full_name
             , sex                    = patient.sex
             , age                    = patient.age
@@ -193,6 +194,7 @@ class PatientService:
             )
         patient = PATIENT_MODEL(
             patient_code          = payload.patient_code
+            , bed_no              = payload.bed_no
             , full_name           = payload.full_name
             , sex                 = payload.sex
             , age                 = payload.age
@@ -210,6 +212,7 @@ class PatientService:
             PATIENT_ADMISSION_MODEL(
                 patient_id            = patient.id
                 , admission_no        = 1
+                , bed_no              = patient.bed_no
                 , diagnostic          = patient.diagnostic
                 , age                 = patient.age
                 , date_in             = patient.date_in
@@ -267,6 +270,7 @@ class PatientService:
                     id                       = a.id
                     , patient_id             = a.patient_id
                     , admission_no           = a.admission_no
+                    , bed_no                 = a.bed_no
                     , diagnostic             = a.diagnostic
                     , age                    = a.age
                     , date_in                = a.date_in
@@ -312,6 +316,7 @@ class PatientService:
         adm = PATIENT_ADMISSION_MODEL(
             patient_id     = patient.id
             , admission_no = next_no
+            , bed_no       = payload.bed_no if payload.bed_no is not None else patient.bed_no
             , diagnostic   = payload.diagnostic if payload.diagnostic is not None else patient.diagnostic
             , age          = payload.age if payload.age is not None else patient.age
             , date_in      = date_in
@@ -323,6 +328,8 @@ class PatientService:
         patient.date_in             = date_in
         patient.date_out            = None
         patient.discharge_type_code = None
+        if payload.bed_no is not None:
+            patient.bed_no = payload.bed_no
         if payload.diagnostic is not None:
             patient.diagnostic = payload.diagnostic
         if payload.age is not None:
@@ -378,6 +385,7 @@ class PatientService:
                 or_(
                     PATIENT_MODEL.full_name.ilike(pattern)
                     , PATIENT_MODEL.patient_code.ilike(pattern)
+                    , PATIENT_MODEL.bed_no.ilike(pattern)
                     , PATIENT_MODEL.diagnostic.ilike(pattern)
                 )
             )
@@ -495,7 +503,7 @@ class PatientService:
             .first()
         )
         if latest_adm:
-            for field in ("diagnostic", "age", "date_in", "date_out", "discharge_type_code", "note"):
+            for field in ("bed_no", "diagnostic", "age", "date_in", "date_out", "discharge_type_code", "note"):
                 if field in updates:
                     setattr(latest_adm, field, updates[field])
             latest_adm.updated_by       = username
@@ -550,6 +558,7 @@ class PatientService:
                     id                       = a.id
                     , patient_id             = a.patient_id
                     , admission_no           = a.admission_no
+                    , bed_no                 = a.bed_no
                     , diagnostic             = a.diagnostic
                     , age                    = a.age
                     , date_in                = a.date_in
@@ -595,6 +604,7 @@ class PatientService:
         adm = PATIENT_ADMISSION_MODEL(
             patient_id     = patient.id
             , admission_no = next_no
+            , bed_no       = payload.bed_no if payload.bed_no is not None else patient.bed_no
             , diagnostic   = payload.diagnostic if payload.diagnostic is not None else patient.diagnostic
             , age          = payload.age if payload.age is not None else patient.age
             , date_in      = date_in
@@ -606,6 +616,8 @@ class PatientService:
         patient.date_in             = date_in
         patient.date_out            = None
         patient.discharge_type_code = None
+        if payload.bed_no is not None:
+            patient.bed_no = payload.bed_no
         if payload.diagnostic is not None:
             patient.diagnostic = payload.diagnostic
         if payload.age is not None:

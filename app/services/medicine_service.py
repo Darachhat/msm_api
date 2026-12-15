@@ -20,6 +20,7 @@ from app.models.base_data_model import (
 from app.models.data_model      import (
     PATIENT_DISPENSING_ITEM_MODEL
     , STOCK_BATCH_MODEL
+    , STOCK_BORROW_MODEL
     , STOCK_MOVEMENT_MODEL
 )
 from app.schemas.medicine_schema import (
@@ -345,6 +346,10 @@ class MedicineService:
             is not None
             or session.query(STOCK_MOVEMENT_MODEL.id)
             .filter(STOCK_MOVEMENT_MODEL.medicine_id == medicine_id)
+            .first()
+            is not None
+            or session.query(STOCK_BORROW_MODEL.id)
+            .filter(STOCK_BORROW_MODEL.medicine_id == medicine_id)
             .first()
             is not None
         )

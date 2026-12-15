@@ -18,6 +18,7 @@ from app.models.data_model      import (
     PATIENT_DISPENSING_ITEM_MODEL
     , PATIENT_DISPENSING_MODEL
     , PATIENT_MODEL
+    , STOCK_BORROW_MODEL
     , STOCK_LEDGER_MODEL
     , STOCK_MOVEMENT_MODEL
 )
@@ -30,6 +31,7 @@ from app.schemas.report_schema     import (
     , MedicineUsageReportResponse
     , ReportMedicineRef
     , ReportRequestsUpsert
+    , StockBorrowSummaryRow
     , StockSummaryReportResponse
     , StockSummaryRow
 )
@@ -96,10 +98,11 @@ class ReportDataService:
 
         if not med_ids:
             return StockSummaryReportResponse(
-                start_date = start_date
-                , end_date = end_date
-                , days     = days
-                , rows     = []
+                start_date      = start_date
+                , end_date      = end_date
+                , days          = days
+                , rows          = []
+                , borrowed_rows = []
             )
 
         report_code = "WEEKLY_USAGE_REQUEST" if (end_date - start_date).days > 0 else "DAILY_STOCK"
@@ -122,6 +125,8 @@ class ReportDataService:
         daily_map     : Dict[UUID, Dict[str, Decimal]] = {}
 
         for mv in mv_q.all():
+            if mv.movement_type == "USAGE" and mv.batch_id is None:
+                continue
             qty = mv.quantity or Decimal("0")
             mid = mv.medicine_id
             if mv.movement_date < start_utc:
@@ -137,6 +142,68 @@ class ReportDataService:
                 elif mv.movement_type in _WRITEOFF_TYPES:
                     writeoff_map[mid] = writeoff_map.get(mid, Decimal("0")) + qty
 
+        # Fetch borrowed / out-of-stock records up to end_utc_excl
+        borrow_q = (
+            session.query(STOCK_BORROW_MODEL)
+            .options(
+                joinedload(STOCK_BORROW_MODEL.dispensing_item)
+                .joinedload(PATIENT_DISPENSING_ITEM_MODEL.dispensing)
+            )
+            .filter(
+                STOCK_BORROW_MODEL.medicine_id.in_(med_ids)
+                , STOCK_BORROW_MODEL.borrow_date < end_utc_excl
+                , STOCK_BORROW_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , STOCK_BORROW_MODEL.deleted_datetime.is_(None)
+            )
+        )
+        if department_code:
+            borrow_q = borrow_q.filter(STOCK_BORROW_MODEL.department_code == department_code)
+
+        borrow_prev            : Dict[UUID, Decimal]   = {}
+        borrow_period          : Dict[UUID, Decimal]   = {}
+        borrow_returned_period : Dict[UUID, Decimal]   = {}
+        borrow_from_map        : Dict[UUID, List[str]] = {}
+        borrow_patients_map    : Dict[UUID, List[str]] = {}
+        borrow_notes_map       : Dict[UUID, List[str]] = {}
+
+        def _append_unique(bucket: Dict[UUID, List[str]], mid: UUID, val: Optional[str]) -> None:
+            clean_val = (val or "").strip()
+            if not clean_val:
+                return
+            items = bucket.setdefault(mid, [])
+            if clean_val not in items:
+                items.append(clean_val)
+
+        for sb in borrow_q.all():
+            mid = sb.medicine_id
+            qty = sb.quantity or Decimal("0")
+            ret = sb.returned_qty or Decimal("0")
+            contributed = False
+            if sb.borrow_date < start_utc:
+                if sb.borrow_status != "RETURNED":
+                    rem = max(Decimal("0"), qty - ret)
+                    if rem > 0:
+                        borrow_prev[mid] = borrow_prev.get(mid, Decimal("0")) + rem
+                        contributed = True
+            else:
+                if qty > 0:
+                    borrow_period[mid] = borrow_period.get(mid, Decimal("0")) + qty
+                    contributed = True
+                ret_val = qty if sb.borrow_status == "RETURNED" else ret
+                if ret_val > 0:
+                    borrow_returned_period[mid] = borrow_returned_period.get(mid, Decimal("0")) + ret_val
+
+            if contributed:
+                _append_unique(borrow_from_map, mid, sb.borrowed_from)
+                p_name = (
+                    sb.dispensing_item.dispensing.patient_name
+                    if sb.dispensing_item and sb.dispensing_item.dispensing
+                    else None
+                )
+                _append_unique(borrow_patients_map, mid, p_name)
+                if sb.note and sb.note.strip() != "Borrowed / out-of-stock usage":
+                    _append_unique(borrow_notes_map, mid, sb.note)
+
         # Fetch saved requisition (requested_qty / supplied_qty) stored at end_date
         req_q = session.query(STOCK_LEDGER_MODEL).filter(
             STOCK_LEDGER_MODEL.medicine_id.in_(med_ids)
@@ -149,14 +216,31 @@ class ReportDataService:
         req_map: Dict[UUID, STOCK_LEDGER_MODEL] = {r.medicine_id: r for r in req_q.all()}
 
         rows: List[StockSummaryRow] = []
+        borrowed_rows: List[StockBorrowSummaryRow] = []
         for med in meds:
-            opening   = opening_map.get(med.id, Decimal("0"))
+            opening   = max(Decimal("0"), opening_map.get(med.id, Decimal("0")))
             received  = received_map.get(med.id, Decimal("0"))
             d_used    = daily_map.get(med.id, {})
             used      = sum(d_used.values(), Decimal("0"))
             write_off = writeoff_map.get(med.id, Decimal("0"))
-            closing   = opening + received - used - write_off
+            closing   = max(Decimal("0"), opening + received - used - write_off)
             ledger    = req_map.get(med.id)
+
+            prev_b = borrow_prev.get(med.id, Decimal("0"))
+            cur_b  = borrow_period.get(med.id, Decimal("0"))
+            if prev_b > 0 or cur_b > 0:
+                ret_b = borrow_returned_period.get(med.id, Decimal("0"))
+                borrowed_rows.append(
+                    StockBorrowSummaryRow(
+                        medicine        = _med_ref(med)
+                        , previous_qty  = prev_b
+                        , borrowed_qty  = cur_b
+                        , total_qty     = max(Decimal("0"), prev_b + cur_b - ret_b)
+                        , borrowed_from = borrow_from_map.get(med.id, [])
+                        , patients      = borrow_patients_map.get(med.id, [])
+                        , notes         = borrow_notes_map.get(med.id, [])
+                    )
+                )
 
             # Skip inactive medicines that have no stock and no activity in the period
             if (
@@ -183,10 +267,11 @@ class ReportDataService:
             )
 
         return StockSummaryReportResponse(
-            start_date = start_date
-            , end_date = end_date
-            , days     = days
-            , rows     = rows
+            start_date      = start_date
+            , end_date      = end_date
+            , days          = days
+            , rows          = rows
+            , borrowed_rows = borrowed_rows
         )
 
 

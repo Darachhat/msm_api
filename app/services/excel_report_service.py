@@ -234,9 +234,9 @@ class ExcelReportService:
         for seq, med in enumerate(meds, start = 1):
             r          = 8 + seq
             lg         = ledger_map.get(med.id)
-            opening    = cls._to_float(lg.opening_qty) if lg else 0.0
+            opening    = max(0.0, cls._to_float(lg.opening_qty) if lg else 0.0)
             added      = cls._to_float(lg.added_qty) if lg else 0.0
-            remaining  = cls._to_float(lg.remaining_qty) if lg else (opening + added)
+            remaining  = max(0.0, cls._to_float(lg.remaining_qty) if lg else (opening + added))
             note       = lg.note if lg else None
             form_label = med.form.name if med.form else med.form_code
 
@@ -247,7 +247,7 @@ class ExcelReportService:
                 , med.dosage
                 , opening
                 , added
-                , f"=E{r}+F{r}"
+                , f"=MAX(0,E{r}+F{r})"
                 , remaining
                 , note
             ]

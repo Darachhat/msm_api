@@ -76,11 +76,22 @@ class StockSummaryRow(BaseModel):
     supplied_qty  : Optional[Decimal]  = None
 
 
+class StockBorrowSummaryRow(BaseModel):
+    medicine      : ReportMedicineRef
+    previous_qty  : Decimal   = Decimal("0")
+    borrowed_qty  : Decimal   = Decimal("0")
+    total_qty     : Decimal   = Decimal("0")
+    borrowed_from : List[str] = []
+    patients      : List[str] = []
+    notes         : List[str] = []
+
+
 class StockSummaryReportResponse(BaseModel):
-    start_date : date
-    end_date   : date
-    days       : List[str]             = []
-    rows       : List[StockSummaryRow] = []
+    start_date    : date
+    end_date      : date
+    days          : List[str]                   = []
+    rows          : List[StockSummaryRow]       = []
+    borrowed_rows : List[StockBorrowSummaryRow] = []
 
 
 class ReportRequestItemInput(BaseModel):
