@@ -672,6 +672,24 @@ class PatientService:
     @classmethod
     def delete_patient(cls, session: Session, patient_id: UUID, username: str) -> None:
         patient = cls.get_patient(session, patient_id)
+        has_usage = (
+            session.query(PATIENT_DISPENSING_MODEL.id)
+            .filter(
+                PATIENT_DISPENSING_MODEL.patient_id == patient.id
+                , PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
+                , PATIENT_DISPENSING_MODEL.items.any(
+                    (PATIENT_DISPENSING_ITEM_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value)
+                    & PATIENT_DISPENSING_ITEM_MODEL.deleted_datetime.is_(None)
+                )
+            )
+            .first()
+        )
+        if has_usage:
+            raise HTTPException(
+                status_code = status.HTTP_409_CONFLICT
+                , detail    = "Cannot delete patient because they have recorded medicine usage. Please delete their usage records first."
+            )
         patient.status_code      = STATUS_CODE_ENUM.DELETED.value
         patient.deleted_by       = username
         patient.deleted_datetime = utc_now_naive()
