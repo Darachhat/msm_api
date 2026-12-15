@@ -251,9 +251,14 @@ def create_dispensing(
 def list_dispensing(
     start_date        : Optional[date] = Query(None)
     , end_date        : Optional[date] = Query(None)
+    , patient_id      : Optional[UUID] = Query(None)
+    , medicine_id     : Optional[UUID] = Query(None)
+    , tabs            : Optional[str]  = Query(None, description = "Comma-separated: TABLET,INJECTION,NARCOTIC")
     , category_code   : Optional[str]  = Query(None)
+    , payment_code    : Optional[str]  = Query(None)
+    , shift_code      : Optional[str]  = Query(None)
     , department_code : Optional[str]  = Query(None)
-    , limit           : int            = Query(100, ge = 1, le = 500)
+    , limit           : int            = Query(50, ge = 1, le = 500)
     , offset          : int            = Query(0, ge = 0)
     , session         : Session        = Depends(getSession)
     , current_user    : USER_MODEL     = Depends(
@@ -263,16 +268,21 @@ def list_dispensing(
     effective_dept = department_code or (
         None if is_admin_role(current_user.role_code) else current_user.department_code
     )
-    res = DispensingService.list_dispensing(
+    rows, total = DispensingService.list_dispensing(
         session           = session
         , start_date      = start_date
         , end_date        = end_date
+        , patient_id      = patient_id
+        , medicine_id     = medicine_id
+        , tabs            = tabs
         , category_code   = category_code
+        , payment_code    = payment_code
+        , shift_code      = shift_code
         , department_code = effective_dept
         , limit           = limit
         , offset          = offset
     )
-    return IResponseBase(data = res)
+    return IResponseBase(data = rows, total = total)
 
 
 @router.get(

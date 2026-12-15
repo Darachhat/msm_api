@@ -17,7 +17,7 @@ from app.core.constants         import (
 from app.core.enum              import STATUS_CODE_ENUM
 from app.core.log               import logger
 from app.models.base_data_model import DOCTOR_MODEL, MEDICINE_MODEL, PAYMENT_METHOD_MODEL, REPORT_TYPE_MODEL, SHIFT_MODEL
-from app.services.medicine_tab_util import apply_tabs
+from app.services.medicine_tab_util import apply_tabs, tab_condition
 from app.models.data_model      import (
     PATIENT_ADMISSION_MODEL
     , PATIENT_DISPENSING_ITEM_MODEL
@@ -213,13 +213,20 @@ class DispensingService:
 
 
     @staticmethod
-    def _to_response(record: PATIENT_DISPENSING_MODEL) -> DispensingResponse:
+    def _to_response(
+        record     : PATIENT_DISPENSING_MODEL
+        , user_map : Optional[Dict[str, str]] = None
+    ) -> DispensingResponse:
         items = [
             DispensingItemResponse(
                 id               = it.id
                 , medicine_id    = it.medicine_id
                 , medicine_code  = it.medicine.code if it.medicine else None
                 , medicine_name  = it.medicine.name if it.medicine else None
+                , form_code      = it.medicine.form_code if it.medicine else None
+                , dosage         = it.medicine.dosage if it.medicine else None
+                , category_code  = it.medicine.category_code if it.medicine else None
+                , is_narcotic    = bool(it.medicine.is_narcotic) if it.medicine else False
                 , quantity       = it.quantity
                 , signature_id   = it.signature_id
                 , signature_note = it.signature_note
@@ -228,6 +235,7 @@ class DispensingService:
             for it in record.items
             if it.deleted_datetime is None
         ]
+        creator = record.created_by
         return DispensingResponse(
             id                 = record.id
             , patient_id       = record.patient_id
@@ -247,6 +255,10 @@ class DispensingService:
             , duty_chief_name  = record.duty_chief_name
             , prepared_by_name = record.prepared_by_name
             , note             = record.note
+            , is_auto_assigned = bool(record.is_auto_assigned)
+            , auto_confirmed   = bool(record.auto_confirmed)
+            , created_by       = creator
+            , created_by_name  = (user_map or {}).get(creator, creator) if creator else None
             , status_code      = record.status_code
             , created_datetime = record.created_datetime
             , items            = items
@@ -1363,43 +1375,78 @@ class DispensingService:
         , session         : Session
         , start_date      : Optional[date] = None
         , end_date        : Optional[date] = None
+        , patient_id      : Optional[UUID] = None
+        , medicine_id     : Optional[UUID] = None
+        , tabs            : Optional[str]  = None
         , category_code   : Optional[str]  = None
+        , payment_code    : Optional[str]  = None
+        , shift_code      : Optional[str]  = None
         , department_code : Optional[str]  = None
         , limit           : int            = 100
         , offset          : int            = 0
-    ) -> List[DispensingResponse]:
+        , day_start_time  : str            = "00:00"
+    ) -> Tuple[List[DispensingResponse], int]:
         query = (
             session.query(PATIENT_DISPENSING_MODEL)
             .options(joinedload(PATIENT_DISPENSING_MODEL.items).joinedload(PATIENT_DISPENSING_ITEM_MODEL.medicine))
             .filter(
                 PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
                 , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
+                , PATIENT_DISPENSING_MODEL.items.any(
+                    (PATIENT_DISPENSING_ITEM_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value)
+                    & PATIENT_DISPENSING_ITEM_MODEL.deleted_datetime.is_(None)
+                )
             )
         )
         if start_date and end_date:
-            s_utc, e_utc = phnom_penh_cutoff_utc_bounds(start_date, end_date, "00:00")
+            s_utc, e_utc = phnom_penh_cutoff_utc_bounds(start_date, end_date, day_start_time)
             query = query.filter(PATIENT_DISPENSING_MODEL.dispense_date >= s_utc, PATIENT_DISPENSING_MODEL.dispense_date < e_utc)
         elif start_date:
-            s_utc, _ = phnom_penh_cutoff_utc_bounds(start_date, None, "00:00")
+            s_utc, _ = phnom_penh_cutoff_utc_bounds(start_date, None, day_start_time)
             query = query.filter(PATIENT_DISPENSING_MODEL.dispense_date >= s_utc)
         elif end_date:
-            _, e_utc = phnom_penh_cutoff_utc_bounds(end_date, None, "00:00")
+            _, e_utc = phnom_penh_cutoff_utc_bounds(end_date, None, day_start_time)
             query = query.filter(PATIENT_DISPENSING_MODEL.dispense_date < e_utc)
+        if patient_id:
+            query = query.filter(PATIENT_DISPENSING_MODEL.patient_id == patient_id)
+        if medicine_id:
+            query = query.filter(
+                PATIENT_DISPENSING_MODEL.items.any(
+                    (PATIENT_DISPENSING_ITEM_MODEL.deleted_datetime.is_(None))
+                    & (PATIENT_DISPENSING_ITEM_MODEL.medicine_id == medicine_id)
+                )
+            )
+        if tabs:
+            cond = tab_condition(tabs)
+            if cond is not None:
+                query = query.filter(
+                    PATIENT_DISPENSING_MODEL.items.any(
+                        (PATIENT_DISPENSING_ITEM_MODEL.deleted_datetime.is_(None))
+                        & PATIENT_DISPENSING_ITEM_MODEL.medicine.has(cond)
+                    )
+                )
         if category_code:
             query = query.filter(PATIENT_DISPENSING_MODEL.category_code == category_code)
+        if payment_code:
+            query = query.filter(PATIENT_DISPENSING_MODEL.payment_code == payment_code)
+        if shift_code:
+            query = query.filter(PATIENT_DISPENSING_MODEL.shift_code == shift_code)
         if department_code:
             query = query.filter(PATIENT_DISPENSING_MODEL.department_code == department_code)
 
+        total = query.count()
         rows = (
             query.order_by(
                 PATIENT_DISPENSING_MODEL.dispense_date.desc()
-                , PATIENT_DISPENSING_MODEL.patient_no
+                , PATIENT_DISPENSING_MODEL.created_datetime.desc()
             )
             .offset(offset)
             .limit(limit)
             .all()
         )
-        return [cls._to_response(r) for r in rows]
+        usernames = {r.created_by for r in rows if r.created_by}
+        user_map = cls._user_fullname_map(session, usernames)
+        return [cls._to_response(r, user_map) for r in rows], total
 
 
     @classmethod

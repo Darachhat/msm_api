@@ -71,6 +71,10 @@ class DispensingItemResponse(BaseModel):
     medicine_id    : UUID
     medicine_code  : Optional[str]  = None
     medicine_name  : Optional[str]  = None
+    form_code      : Optional[str]  = None
+    dosage         : Optional[str]  = None
+    category_code  : Optional[str]  = None
+    is_narcotic    : bool           = False
     quantity       : Decimal
     signature_id   : Optional[UUID] = None
     signature_note : Optional[str]  = None
@@ -168,6 +172,10 @@ class DispensingResponse(BaseModel):
     duty_chief_name  : Optional[str]  = None
     prepared_by_name : Optional[str]  = None
     note             : Optional[str]  = None
+    is_auto_assigned : bool           = False
+    auto_confirmed   : bool           = False
+    created_by       : Optional[str]  = None
+    created_by_name  : Optional[str]  = None
     status_code      : str
     created_datetime : datetime
     items            : List[DispensingItemResponse] = []
