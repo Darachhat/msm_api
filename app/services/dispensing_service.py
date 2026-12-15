@@ -236,6 +236,7 @@ class DispensingService:
             if it.deleted_datetime is None
         ]
         creator = record.created_by
+        p = record.patient if (record.patient and record.patient.deleted_datetime is None) else None
         return DispensingResponse(
             id                 = record.id
             , patient_id       = record.patient_id
@@ -244,11 +245,11 @@ class DispensingService:
             , department_code  = record.department_code
             , category_code    = record.category_code
             , patient_no       = record.patient_no
-            , patient_name     = record.patient_name
-            , age              = record.age
-            , sex              = record.sex
-            , diagnostic       = record.diagnostic
-            , address_province = record.address_province
+            , patient_name     = p.full_name if p else record.patient_name
+            , age              = p.age if p else record.age
+            , sex              = p.sex if p else record.sex
+            , diagnostic       = p.diagnostic if p else record.diagnostic
+            , address_province = p.pob_province if p else record.address_province
             , shift_code       = record.shift_code
             , payment_code     = record.payment_code
             , doctor_name      = record.doctor_name
@@ -272,6 +273,7 @@ class DispensingService:
     ) -> DispensingLineResponse:
         d = it.dispensing
         m = it.medicine
+        p = d.patient if (d and d.patient and d.patient.deleted_datetime is None) else None
         creator = it.created_by or (d.created_by if d else None)
         return DispensingLineResponse(
             id                 = it.id
@@ -285,11 +287,11 @@ class DispensingService:
             , is_narcotic      = bool(m.is_narcotic) if m else False
             , patient_id       = d.patient_id if d else None
             , admission_id     = d.admission_id if d else None
-            , patient_name     = d.patient_name if d else ""
-            , sex              = d.sex if d else None
-            , age              = d.age if d else None
-            , diagnostic       = d.diagnostic if d else None
-            , address_province = d.address_province if d else None
+            , patient_name     = p.full_name if p else (d.patient_name if d else "")
+            , sex              = p.sex if p else (d.sex if d else None)
+            , age              = p.age if p else (d.age if d else None)
+            , diagnostic       = p.diagnostic if p else (d.diagnostic if d else None)
+            , address_province = p.pob_province if p else (d.address_province if d else None)
             , dispense_date    = d.dispense_date if d else date.today()
             , quantity         = it.quantity
             , shift_code       = d.shift_code if d else None
@@ -470,7 +472,7 @@ class DispensingService:
                 , PATIENT_DISPENSING_ITEM_MODEL.medicine_id == MEDICINE_MODEL.id
             )
             .options(
-                joinedload(PATIENT_DISPENSING_ITEM_MODEL.dispensing)
+                joinedload(PATIENT_DISPENSING_ITEM_MODEL.dispensing).joinedload(PATIENT_DISPENSING_MODEL.patient)
                 , joinedload(PATIENT_DISPENSING_ITEM_MODEL.medicine)
             )
             .filter(
@@ -644,7 +646,7 @@ class DispensingService:
         item = (
             session.query(PATIENT_DISPENSING_ITEM_MODEL)
             .options(
-                joinedload(PATIENT_DISPENSING_ITEM_MODEL.dispensing)
+                joinedload(PATIENT_DISPENSING_ITEM_MODEL.dispensing).joinedload(PATIENT_DISPENSING_MODEL.patient)
                 , joinedload(PATIENT_DISPENSING_ITEM_MODEL.medicine)
             )
             .filter(
@@ -1388,7 +1390,10 @@ class DispensingService:
     ) -> Tuple[List[DispensingResponse], int]:
         query = (
             session.query(PATIENT_DISPENSING_MODEL)
-            .options(joinedload(PATIENT_DISPENSING_MODEL.items).joinedload(PATIENT_DISPENSING_ITEM_MODEL.medicine))
+            .options(
+                joinedload(PATIENT_DISPENSING_MODEL.patient)
+                , joinedload(PATIENT_DISPENSING_MODEL.items).joinedload(PATIENT_DISPENSING_ITEM_MODEL.medicine)
+            )
             .filter(
                 PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
                 , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
@@ -1453,7 +1458,10 @@ class DispensingService:
     def get_dispensing(cls, session: Session, dispensing_id: UUID) -> DispensingResponse:
         record = (
             session.query(PATIENT_DISPENSING_MODEL)
-            .options(joinedload(PATIENT_DISPENSING_MODEL.items).joinedload(PATIENT_DISPENSING_ITEM_MODEL.medicine))
+            .options(
+                joinedload(PATIENT_DISPENSING_MODEL.patient)
+                , joinedload(PATIENT_DISPENSING_MODEL.items).joinedload(PATIENT_DISPENSING_ITEM_MODEL.medicine)
+            )
             .filter(
                 PATIENT_DISPENSING_MODEL.id == dispensing_id
                 , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)

@@ -152,6 +152,7 @@ class PATIENT_DISPENSING_MODEL(Base):
     is_auto_assigned     : Mapped[bool]                          = mapped_column(Boolean, nullable=False, default=False)
     auto_confirmed       : Mapped[bool]                          = mapped_column(Boolean, nullable=False, default=False)
     source_dispensing_id : Mapped[Optional[uuid.UUID]]           = mapped_column(UUID(as_uuid=True), nullable=True)
+    patient          : Mapped[Optional["PATIENT_MODEL"]]         = relationship("PATIENT_MODEL", foreign_keys=[patient_id])
     items            : Mapped[List["PATIENT_DISPENSING_ITEM_MODEL"]] = relationship(
         "PATIENT_DISPENSING_ITEM_MODEL"
         , back_populates = "dispensing"

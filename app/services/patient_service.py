@@ -508,6 +508,28 @@ class PatientService:
                     setattr(latest_adm, field, updates[field])
             latest_adm.updated_by       = username
             latest_adm.updated_datetime = patient.updated_datetime
+        disp_sync = {}
+        if "full_name" in updates:
+            disp_sync[PATIENT_DISPENSING_MODEL.patient_name] = patient.full_name
+        if "sex" in updates:
+            disp_sync[PATIENT_DISPENSING_MODEL.sex] = patient.sex
+        if "age" in updates:
+            disp_sync[PATIENT_DISPENSING_MODEL.age] = patient.age
+        if "diagnostic" in updates:
+            disp_sync[PATIENT_DISPENSING_MODEL.diagnostic] = patient.diagnostic
+        if "pob_province" in updates:
+            disp_sync[PATIENT_DISPENSING_MODEL.address_province] = patient.pob_province
+        if disp_sync:
+            disp_sync[PATIENT_DISPENSING_MODEL.updated_by] = username
+            disp_sync[PATIENT_DISPENSING_MODEL.updated_datetime] = patient.updated_datetime
+            (
+                session.query(PATIENT_DISPENSING_MODEL)
+                .filter(
+                    PATIENT_DISPENSING_MODEL.patient_id == patient.id
+                    , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
+                )
+                .update(disp_sync, synchronize_session=False)
+            )
         NotificationService.log(
             session
             , action         = "UPDATE"
