@@ -49,6 +49,12 @@ class ChangePasswordRequest(BaseModel):
     new_password     : str = Field(..., min_length = 8, max_length = 128)
 
 
+class UpdateProfileRequest(BaseModel):
+    full_name    : str                = Field(..., min_length = 1, max_length = 255)
+    full_name_kh : Optional[str]      = Field(None, max_length = 255)
+    email        : Optional[EmailStr] = None
+
+
 class SessionResponse(BaseModel):
     id                 : UUID
     family_id          : UUID

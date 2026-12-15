@@ -32,6 +32,7 @@ from app.schemas.auth_schema import (
     , LoginRequest
     , RegisterRequest
     , SessionResponse
+    , UpdateProfileRequest
 )
 from app.services.permission_service import PermissionService
 
@@ -700,3 +701,45 @@ class AuthService:
             )
             for row in rows
         ]
+
+
+    @staticmethod
+    def update_profile(
+        session        : Session
+        , current_user : USER_MODEL
+        , payload      : UpdateProfileRequest
+    ) -> USER_MODEL:
+        """Update the authenticated user's own profile (full_name, full_name_kh, email)."""
+        full_name    = payload.full_name.strip()
+        full_name_kh = (payload.full_name_kh or "").strip() or None
+        email        = str(payload.email).strip().lower() if payload.email else None
+
+        if not full_name:
+            raise HTTPException(
+                status_code = status.HTTP_400_BAD_REQUEST
+                , detail    = "Full name cannot be empty."
+            )
+
+        if email:
+            conflict = (
+                session.query(USER_MODEL)
+                .filter(
+                    USER_MODEL.email == email
+                    , USER_MODEL.id != current_user.id
+                )
+                .first()
+            )
+            if conflict:
+                raise HTTPException(
+                    status_code = status.HTTP_409_CONFLICT
+                    , detail    = "Email address is already in use."
+                )
+
+        current_user.full_name        = full_name
+        current_user.full_name_kh     = full_name_kh
+        current_user.email            = email
+        current_user.updated_by       = current_user.username
+        current_user.updated_datetime = _utc_now_naive()
+        session.commit()
+        session.refresh(current_user)
+        return current_user
