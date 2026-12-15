@@ -16,6 +16,7 @@ from app.schemas.auth_schema         import (
     , RefreshTokenBody
     , RegisterRequest
     , SessionResponse
+    , UpdateProfileRequest
     , UserResponse
 )
 from app.schemas.base_schema         import IResponseBase
@@ -244,6 +245,32 @@ def me(
         , role_code = current_user.role_code
     )
     return IResponseBase(data = user_data)
+
+
+@router.put(
+    "/me"
+    , response_model = IResponseBase[UserResponse]
+    , summary        = "Update current authenticated user's own profile"
+)
+def update_me(
+    payload        : UpdateProfileRequest
+    , current_user : USER_MODEL = Depends(get_current_user)
+    , session      : Session    = Depends(getSession)
+):
+    updated               = AuthService.update_profile(
+        session        = session
+        , current_user = current_user
+        , payload      = payload
+    )
+    user_data             = UserResponse.model_validate(updated)
+    user_data.permissions = PermissionService.get_effective_permissions_map(
+        session     = session
+        , role_code = updated.role_code
+    )
+    return IResponseBase(
+        data      = user_data
+        , message = "Profile updated successfully"
+    )
 
 
 @router.post(
