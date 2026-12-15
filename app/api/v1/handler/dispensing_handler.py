@@ -18,6 +18,7 @@ from app.schemas.dispensing_schema   import (
     , DispensingResponse
     , DispensingUpdate
     , DispensingVisitCreate
+    , DoctorResponse
     , PaymentMethodResponse
     , ShiftResponse
 )
@@ -51,6 +52,19 @@ def list_payment_methods(
 ):
     rows = DispensingService.list_payment_methods(session)
     return IResponseBase(data = [PaymentMethodResponse.model_validate(r) for r in rows])
+
+
+@router.get(
+    "/doctors"
+    , response_model = IResponseBase[List[DoctorResponse]]
+    , summary        = "List active doctors"
+)
+def list_doctors(
+    session        : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(get_current_user)
+):
+    rows = DispensingService.list_doctors(session)
+    return IResponseBase(data = [DoctorResponse.model_validate(r) for r in rows])
 
 
 @router.get(

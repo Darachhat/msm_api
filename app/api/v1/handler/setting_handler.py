@@ -12,7 +12,10 @@ from app.models.data_model      import USER_MODEL
 from app.schemas.auth_schema    import UserResponse
 from app.schemas.base_schema    import IResponseBase
 from app.schemas.setting_schema import (
-    LoginHistoryResponse
+    DoctorCreate
+    , DoctorSettingResponse
+    , DoctorUpdate
+    , LoginHistoryResponse
     , PaymentMethodCreate
     , PaymentMethodSettingResponse
     , PaymentMethodUpdate
@@ -445,3 +448,69 @@ def delete_payment_method(
 ):
     result = SettingService.delete_payment_method(session, payment_method_id, current_user.username)
     return IResponseBase(data = result, message = "Payment method deleted")
+
+
+# --- Doctors (base_data.doctor) ---
+@router.get(
+    "/doctors"
+    , response_model = IResponseBase[List[DoctorSettingResponse]]
+    , summary        = "List doctors"
+)
+def list_doctors(
+    include_inactive : bool       = Query(True)
+    , session        : Session    = Depends(getSession)
+    , current_user   : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.READ)
+    )
+):
+    rows = SettingService.list_doctors(session, include_inactive = include_inactive)
+    return IResponseBase(data = rows)
+
+
+@router.post(
+    "/doctors"
+    , response_model = IResponseBase[DoctorSettingResponse]
+    , summary        = "Create doctor"
+)
+def create_doctor(
+    payload        : DoctorCreate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.WRITE)
+    )
+):
+    row = SettingService.create_doctor(session, payload, current_user.username)
+    return IResponseBase(data = row, message = "Doctor created")
+
+
+@router.put(
+    "/doctors/{doctor_id}"
+    , response_model = IResponseBase[DoctorSettingResponse]
+    , summary        = "Update doctor"
+)
+def update_doctor(
+    doctor_id      : UUID
+    , payload      : DoctorUpdate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
+    )
+):
+    row = SettingService.update_doctor(session, doctor_id, payload, current_user.username)
+    return IResponseBase(data = row, message = "Doctor updated")
+
+
+@router.delete(
+    "/doctors/{doctor_id}"
+    , response_model = IResponseBase[dict]
+    , summary        = "Delete doctor"
+)
+def delete_doctor(
+    doctor_id      : UUID
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.DELETE)
+    )
+):
+    result = SettingService.delete_doctor(session, doctor_id, current_user.username)
+    return IResponseBase(data = result, message = "Doctor deleted")

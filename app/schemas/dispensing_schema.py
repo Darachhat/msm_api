@@ -138,6 +138,17 @@ class PaymentMethodResponse(BaseModel):
     model_config = ConfigDict(from_attributes = True)
 
 
+class DoctorResponse(BaseModel):
+    id           : UUID
+    code         : str
+    name         : str
+    name_kh      : str
+    sex          : Optional[str] = None
+    record_order : int           = 0
+
+    model_config = ConfigDict(from_attributes = True)
+
+
 class DispensingResponse(BaseModel):
     id               : UUID
     patient_id       : Optional[UUID] = None

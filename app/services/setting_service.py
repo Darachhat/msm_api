@@ -11,11 +11,14 @@ from app.core.constants         import utc_now_naive
 from app.core.enum              import STATUS_CODE_ENUM, is_admin_role
 from app.core.log               import logger
 from app.core.security          import hash_password
-from app.models.base_data_model import PAYMENT_METHOD_MODEL, REPORT_TYPE_MODEL, ROLE_MODEL, SHIFT_MODEL
+from app.models.base_data_model import DOCTOR_MODEL, PAYMENT_METHOD_MODEL, REPORT_TYPE_MODEL, ROLE_MODEL, SHIFT_MODEL
 from app.models.data_model      import PATIENT_DISPENSING_MODEL, REFRESH_TOKEN_MODEL, USER_MODEL
 from app.models.track_model     import AUTH_AUDIT_LOG_MODEL
 from app.schemas.setting_schema import (
-    LoginHistoryResponse
+    DoctorCreate
+    , DoctorSettingResponse
+    , DoctorUpdate
+    , LoginHistoryResponse
     , PaymentMethodCreate
     , PaymentMethodSettingResponse
     , PaymentMethodUpdate
@@ -795,4 +798,100 @@ class SettingService:
         row.deleted_datetime = utc_now_naive()
         session.commit()
         logger.info("SettingService.delete_payment_method: deleted", f"code: {row.code}", f"username: {username}")
+        return {"id": str(row.id), "deleted": True}
+
+    # --- Doctors (base_data.doctor) ---
+
+    @staticmethod
+    def _get_doctor(session: Session, doctor_id: UUID) -> DOCTOR_MODEL:
+        row = (
+            session.query(DOCTOR_MODEL)
+            .filter(
+                DOCTOR_MODEL.id == doctor_id
+                , DOCTOR_MODEL.deleted_datetime.is_(None)
+                , DOCTOR_MODEL.status_code != STATUS_CODE_ENUM.DELETED.value
+            )
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "Doctor not found.")
+        return row
+
+    @staticmethod
+    def list_doctors(session: Session, include_inactive: bool = True) -> List[DoctorSettingResponse]:
+        query = session.query(DOCTOR_MODEL).filter(
+            DOCTOR_MODEL.deleted_datetime.is_(None)
+            , DOCTOR_MODEL.status_code != STATUS_CODE_ENUM.DELETED.value
+        )
+        if not include_inactive:
+            query = query.filter(DOCTOR_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value)
+        rows = query.order_by(DOCTOR_MODEL.record_order, DOCTOR_MODEL.code).all()
+        return [DoctorSettingResponse.model_validate(d) for d in rows]
+
+    @staticmethod
+    def create_doctor(session: Session, payload: DoctorCreate, username: str) -> DoctorSettingResponse:
+        code = payload.code.strip().upper()
+        if payload.status_code not in (STATUS_CODE_ENUM.ACTIVE.value, STATUS_CODE_ENUM.INACTIVE.value):
+            raise HTTPException(
+                status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                , detail    = "status_code must be ACTIVE or INACTIVE."
+            )
+        if session.query(DOCTOR_MODEL.id).filter(DOCTOR_MODEL.code == code).first():
+            raise HTTPException(status_code = status.HTTP_409_CONFLICT, detail = "Doctor code already exists.")
+
+        row = DOCTOR_MODEL(
+            code           = code
+            , name         = payload.name.strip()
+            , name_kh      = payload.name_kh.strip()
+            , sex          = payload.sex
+            , record_order = payload.record_order
+            , status_code  = payload.status_code
+            , created_by   = username
+        )
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        logger.info("SettingService.create_doctor: created", f"code: {row.code}", f"username: {username}")
+        return DoctorSettingResponse.model_validate(row)
+
+    @classmethod
+    def update_doctor(
+        cls
+        , session   : Session
+        , doctor_id : UUID
+        , payload   : DoctorUpdate
+        , username  : str
+    ) -> DoctorSettingResponse:
+        row  = cls._get_doctor(session, doctor_id)
+        data = payload.model_dump(exclude_unset = True)
+
+        if "status_code" in data:
+            if data["status_code"] is None:
+                data.pop("status_code")
+            elif data["status_code"] not in (STATUS_CODE_ENUM.ACTIVE.value, STATUS_CODE_ENUM.INACTIVE.value):
+                raise HTTPException(
+                    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                    , detail    = "status_code must be ACTIVE or INACTIVE."
+                )
+
+        for field, value in data.items():
+            if field in ("name", "name_kh") and isinstance(value, str):
+                value = value.strip()
+            setattr(row, field, value)
+
+        row.updated_by       = username
+        row.updated_datetime = utc_now_naive()
+        session.commit()
+        session.refresh(row)
+        logger.info("SettingService.update_doctor: updated", f"code: {row.code}", f"username: {username}")
+        return DoctorSettingResponse.model_validate(row)
+
+    @classmethod
+    def delete_doctor(cls, session: Session, doctor_id: UUID, username: str) -> dict:
+        row = cls._get_doctor(session, doctor_id)
+        row.status_code      = STATUS_CODE_ENUM.DELETED.value
+        row.deleted_by       = username
+        row.deleted_datetime = utc_now_naive()
+        session.commit()
+        logger.info("SettingService.delete_doctor: deleted", f"code: {row.code}", f"username: {username}")
         return {"id": str(row.id), "deleted": True}

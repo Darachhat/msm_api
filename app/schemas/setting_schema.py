@@ -181,3 +181,32 @@ class PaymentMethodUpdate(BaseModel):
     badge_color  : Optional[str] = Field(None, pattern = r"^(green|blue|amber|red|violet|slate)$")
     record_order : Optional[int] = Field(None, ge = 0, le = 999)
     status_code  : Optional[str] = None
+
+
+class DoctorSettingResponse(BaseModel):
+    id           : UUID
+    code         : str
+    name         : str
+    name_kh      : str
+    sex          : Optional[str] = None
+    record_order : int           = 0
+    status_code  : str           = "ACTIVE"
+
+    model_config = ConfigDict(from_attributes = True)
+
+
+class DoctorCreate(BaseModel):
+    code         : str           = Field(..., min_length = 1, max_length = 50, pattern = r"^[A-Za-z0-9_]+$")
+    name         : str           = Field(..., min_length = 1, max_length = 255)
+    name_kh      : str           = Field(..., min_length = 1, max_length = 255)
+    sex          : Optional[str] = Field(None, pattern = r"^(M|F)$")
+    record_order : int           = Field(0, ge = 0, le = 999)
+    status_code  : str           = Field("ACTIVE")
+
+
+class DoctorUpdate(BaseModel):
+    name         : Optional[str] = Field(None, min_length = 1, max_length = 255)
+    name_kh      : Optional[str] = Field(None, min_length = 1, max_length = 255)
+    sex          : Optional[str] = Field(None, pattern = r"^(M|F)$")
+    record_order : Optional[int] = Field(None, ge = 0, le = 999)
+    status_code  : Optional[str] = None

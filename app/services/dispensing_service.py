@@ -16,7 +16,7 @@ from app.core.constants         import (
 )
 from app.core.enum              import STATUS_CODE_ENUM
 from app.core.log               import logger
-from app.models.base_data_model import MEDICINE_MODEL, PAYMENT_METHOD_MODEL, REPORT_TYPE_MODEL, SHIFT_MODEL
+from app.models.base_data_model import DOCTOR_MODEL, MEDICINE_MODEL, PAYMENT_METHOD_MODEL, REPORT_TYPE_MODEL, SHIFT_MODEL
 from app.services.medicine_tab_util import apply_tabs
 from app.models.data_model      import (
     PATIENT_ADMISSION_MODEL
@@ -1596,5 +1596,17 @@ class DispensingService:
                 , PAYMENT_METHOD_MODEL.deleted_datetime.is_(None)
             )
             .order_by(PAYMENT_METHOD_MODEL.record_order, PAYMENT_METHOD_MODEL.code)
+            .all()
+        )
+
+    @staticmethod
+    def list_doctors(session: Session) -> List[DOCTOR_MODEL]:
+        return (
+            session.query(DOCTOR_MODEL)
+            .filter(
+                DOCTOR_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , DOCTOR_MODEL.deleted_datetime.is_(None)
+            )
+            .order_by(DOCTOR_MODEL.record_order, DOCTOR_MODEL.code)
             .all()
         )
