@@ -5,7 +5,7 @@ from uuid     import UUID
 
 from fastapi        import HTTPException, status
 from sqlalchemy     import and_, func, or_
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.constants         import (
     phnom_penh_cutoff_utc_bounds
@@ -1392,7 +1392,7 @@ class DispensingService:
             session.query(PATIENT_DISPENSING_MODEL)
             .options(
                 joinedload(PATIENT_DISPENSING_MODEL.patient)
-                , joinedload(PATIENT_DISPENSING_MODEL.items).joinedload(PATIENT_DISPENSING_ITEM_MODEL.medicine)
+                , selectinload(PATIENT_DISPENSING_MODEL.items).joinedload(PATIENT_DISPENSING_ITEM_MODEL.medicine)
             )
             .filter(
                 PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
