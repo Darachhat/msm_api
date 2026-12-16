@@ -54,6 +54,7 @@ def get_stock_summary_report(
     , end_date        : date          = Query(...)
     , tabs            : Optional[str] = Query(None, description = "Comma-separated: TABLET,INJECTION,NARCOTIC")
     , department_code : Optional[str] = Query(None)
+    , stock_scope     : Optional[str] = Query(None, description = "DAILY | WEEKLY")
     , session         : Session       = Depends(getSession)
     , current_user    : USER_MODEL    = Depends(
         require_resource_permission(SERVICE_MODULE_ENUM.REPORT.value, PERMISSION_ACTION_ENUM.READ)
@@ -68,6 +69,7 @@ def get_stock_summary_report(
         , end_date        = end_date
         , tabs            = tabs
         , department_code = effective_dept
+        , stock_scope     = stock_scope
     )
     return IResponseBase(data = data)
 

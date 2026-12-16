@@ -134,7 +134,7 @@ class DispensingService:
 
 
     @staticmethod
-    def _deduct_fefo(
+    def _deduct_fefo_scope(
         session              : Session
         , department_code    : str
         , med                : MEDICINE_MODEL
@@ -143,16 +143,17 @@ class DispensingService:
         , dispensing_item_id : UUID
         , note               : Optional[str]
         , username           : str
+        , stock_scope        : str
+        , record_borrow      : bool
     ) -> Decimal:
-        """Deduct quantity from usable batches ordered by earliest expire_date first (FEFO).
-        Any remaining quantity when stock is insufficient is recorded in data.stock_borrow.
-        Returns the quantity deducted from department stock batches."""
+        """Deduct quantity from usable batches in one stock pool (DAILY or WEEKLY) using FEFO."""
         today   = date.today()
         batches = (
             session.query(STOCK_BATCH_MODEL)
             .filter(
                 STOCK_BATCH_MODEL.medicine_id == med.id
                 , STOCK_BATCH_MODEL.department_code == department_code
+                , STOCK_BATCH_MODEL.stock_scope == stock_scope
                 , STOCK_BATCH_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
                 , STOCK_BATCH_MODEL.deleted_datetime.is_(None)
                 , STOCK_BATCH_MODEL.remaining_qty > 0
@@ -187,6 +188,7 @@ class DispensingService:
                     , medicine_id        = med.id
                     , batch_id           = b.id
                     , dispensing_item_id = dispensing_item_id
+                    , stock_scope        = stock_scope
                     , movement_type      = "USAGE"
                     , movement_date      = dispense_date
                     , quantity           = take
@@ -196,7 +198,7 @@ class DispensingService:
             )
             remaining_to_deduct -= take
 
-        if remaining_to_deduct > 0:
+        if record_borrow and remaining_to_deduct > 0:
             session.add(
                 STOCK_BORROW_MODEL(
                     department_code      = department_code
@@ -210,6 +212,35 @@ class DispensingService:
             )
 
         return quantity - remaining_to_deduct
+
+
+    @classmethod
+    def _deduct_fefo(
+        cls
+        , session            : Session
+        , department_code    : str
+        , med                : MEDICINE_MODEL
+        , quantity           : Decimal
+        , dispense_date      : datetime
+        , dispensing_item_id : UUID
+        , note               : Optional[str]
+        , username           : str
+    ) -> Decimal:
+        """Deduct quantity from Daily Stock (small stock) via FEFO.
+        Weekly Stock (big stock) was already deducted when stock was transferred into Daily Stock.
+        Any DAILY shortfall is recorded in data.stock_borrow."""
+        return cls._deduct_fefo_scope(
+            session              = session
+            , department_code    = department_code
+            , med                = med
+            , quantity           = quantity
+            , dispense_date      = dispense_date
+            , dispensing_item_id = dispensing_item_id
+            , note               = note
+            , username           = username
+            , stock_scope        = "DAILY"
+            , record_borrow      = True
+        )
 
 
     @staticmethod
@@ -561,7 +592,8 @@ class DispensingService:
         restored_stock = Decimal("0")
         for mv in movements:
             if mv.batch_id:
-                restored_stock += mv.quantity or Decimal("0")
+                if (mv.stock_scope or "DAILY") == "DAILY":
+                    restored_stock += mv.quantity or Decimal("0")
                 batch = (
                     session.query(STOCK_BATCH_MODEL)
                     .filter(STOCK_BATCH_MODEL.id == mv.batch_id)
@@ -700,7 +732,8 @@ class DispensingService:
             old_stock_used = Decimal("0")
             for mv in old_movements:
                 if mv.batch_id:
-                    old_stock_used += mv.quantity or Decimal("0")
+                    if (mv.stock_scope or "DAILY") == "DAILY":
+                        old_stock_used += mv.quantity or Decimal("0")
                     batch = (
                         session.query(STOCK_BATCH_MODEL)
                         .filter(STOCK_BATCH_MODEL.id == mv.batch_id)
@@ -813,10 +846,11 @@ class DispensingService:
 
                 restored_stock = Decimal("0")
                 if to_restore > 0:
-                    movements  = (
+                    daily_movements = (
                         session.query(STOCK_MOVEMENT_MODEL)
                         .filter(
                             STOCK_MOVEMENT_MODEL.dispensing_item_id == item.id
+                            , STOCK_MOVEMENT_MODEL.stock_scope == "DAILY"
                             , STOCK_MOVEMENT_MODEL.movement_type == "USAGE"
                             , STOCK_MOVEMENT_MODEL.deleted_datetime.is_(None)
                         )
@@ -824,7 +858,7 @@ class DispensingService:
                         .with_for_update()
                         .all()
                     )
-                    for mv in movements:
+                    for mv in daily_movements:
                         if to_restore <= 0:
                             break
                         mv_qty = mv.quantity or Decimal("0")
@@ -852,6 +886,50 @@ class DispensingService:
                             mv.updated_by       = username
                             mv.updated_datetime = now_utc
                         to_restore -= give_back
+
+                # Restore WEEKLY pool separately so total WEEKLY deduction matches min(deducted, new_qty)
+                weekly_movements = (
+                    session.query(STOCK_MOVEMENT_MODEL)
+                    .filter(
+                        STOCK_MOVEMENT_MODEL.dispensing_item_id == item.id
+                        , STOCK_MOVEMENT_MODEL.stock_scope == "WEEKLY"
+                        , STOCK_MOVEMENT_MODEL.movement_type == "USAGE"
+                        , STOCK_MOVEMENT_MODEL.deleted_datetime.is_(None)
+                    )
+                    .order_by(STOCK_MOVEMENT_MODEL.created_datetime.desc())
+                    .with_for_update()
+                    .all()
+                )
+                weekly_deducted = sum((m.quantity or Decimal("0")) for m in weekly_movements)
+                to_restore_weekly = max(Decimal("0"), weekly_deducted - new_qty)
+                for mv in weekly_movements:
+                    if to_restore_weekly <= 0:
+                        break
+                    mv_qty = mv.quantity or Decimal("0")
+                    give_back = min(mv_qty, to_restore_weekly)
+                    if give_back <= 0:
+                        continue
+                    if mv.batch_id:
+                        batch = (
+                            session.query(STOCK_BATCH_MODEL)
+                            .filter(STOCK_BATCH_MODEL.id == mv.batch_id)
+                            .with_for_update()
+                            .first()
+                        )
+                        if batch:
+                            batch.remaining_qty    = (batch.remaining_qty or Decimal("0")) + give_back
+                            batch.updated_by       = username
+                            batch.updated_datetime = now_utc
+                    if give_back >= mv_qty:
+                        mv.status_code      = STATUS_CODE_ENUM.DELETED.value
+                        mv.deleted_by       = username
+                        mv.deleted_datetime = now_utc
+                    else:
+                        mv.quantity         = mv_qty - give_back
+                        mv.updated_by       = username
+                        mv.updated_datetime = now_utc
+                    to_restore_weekly -= give_back
+
                 if restored_stock > 0:
                     cls._sync_stock_usage(
                         session           = session

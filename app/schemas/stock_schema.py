@@ -48,6 +48,7 @@ class StockBatchCreate(BaseModel):
     department_code : str            = "SURGICAL_ICU"
     medicine_id     : Optional[UUID] = None
     medicine_code   : Optional[str]  = None
+    stock_scope     : str            = "DAILY"  # DAILY | WEEKLY
     batch_no        : Optional[str]  = None
     source          : Optional[str]  = None
     total_qty       : Decimal        = Field(..., gt = 0)
@@ -59,6 +60,7 @@ class StockBatchCreate(BaseModel):
 class StockBatchBulkItem(BaseModel):
     medicine_id   : Optional[UUID] = None
     medicine_code : Optional[str]  = None
+    stock_scope   : Optional[str]  = None  # DAILY | WEEKLY (defaults to parent payload.stock_scope)
     batch_no      : Optional[str]  = None
     source        : Optional[str]  = None
     total_qty     : Decimal        = Field(..., gt = 0)
@@ -69,6 +71,7 @@ class StockBatchBulkItem(BaseModel):
 
 class StockBatchBulkCreate(BaseModel):
     department_code : str                      = "SURGICAL_ICU"
+    stock_scope     : str                      = "DAILY"  # DAILY | WEEKLY
     items           : List[StockBatchBulkItem] = Field(..., min_length = 1, max_length = 200)
 
 
@@ -85,6 +88,7 @@ class StockBatchResponse(BaseModel):
     id               : UUID
     department_code  : str
     medicine_id      : UUID
+    stock_scope      : str              = "DAILY"
     medicine_code    : Optional[str]      = None
     medicine_name    : Optional[str]      = None
     form_code        : Optional[str]      = None
@@ -121,6 +125,7 @@ class StockMovementResponse(BaseModel):
     batch_no         : Optional[str]      = None
     batch_source     : Optional[str]      = None
     patient_name     : Optional[str]      = None
+    stock_scope      : str                = "DAILY"
     movement_type    : str
     movement_date    : datetime
     quantity         : Decimal

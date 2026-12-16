@@ -76,12 +76,13 @@ class DashboardService:
             , PATIENT_MODEL.date_in <= today_end_utc
         ).count()
 
-        # 3. Stock batches
+        # 3. Stock batches (operational DAILY stock)
         batch_q = (
             session.query(STOCK_BATCH_MODEL)
             .options(joinedload(STOCK_BATCH_MODEL.medicine))
             .filter(
-                STOCK_BATCH_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                STOCK_BATCH_MODEL.stock_scope == "DAILY"
+                , STOCK_BATCH_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
                 , STOCK_BATCH_MODEL.deleted_datetime.is_(None)
                 , STOCK_BATCH_MODEL.remaining_qty > 0
             )

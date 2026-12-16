@@ -22,6 +22,22 @@ from app.services.dispensing_service import DispensingService
 process_id = uuid4()
 
 
+def _ensure_stock_scope_columns() -> None:
+    """Idempotently ensure stock_scope columns exist on stock_batch and stock_movement."""
+    stmts = (
+        "ALTER TABLE data.stock_batch ADD COLUMN IF NOT EXISTS stock_scope VARCHAR(20) NOT NULL DEFAULT 'DAILY'",
+        "CREATE INDEX IF NOT EXISTS ix_data_stock_batch_scope ON data.stock_batch (stock_scope)",
+        "ALTER TABLE data.stock_movement ADD COLUMN IF NOT EXISTS stock_scope VARCHAR(20) NOT NULL DEFAULT 'DAILY'",
+        "CREATE INDEX IF NOT EXISTS ix_data_stock_movement_scope ON data.stock_movement (stock_scope)",
+    )
+    try:
+        with engine.begin() as conn:
+            for sql in stmts:
+                conn.execute(text(sql))
+    except Exception:
+        logger.error(f"Startup stock_scope schema check error\n{traceback.format_exc()}")
+
+
 def _run_auto_assign_once() -> None:
     session = getStaticSession()
     try:
@@ -54,6 +70,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             "WHITE_LIST_CORS contains '*' with allow_credentials=True — "
             "browsers reject HttpOnly cookies with wildcard CORS origins."
         )
+
+    _ensure_stock_scope_columns()
 
     httpx_client           = create_httpx_client()
     app.state.httpx_client = httpx_client

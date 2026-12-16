@@ -170,6 +170,7 @@ def list_stock_batches(
     , medicine_id          : Optional[UUID] = Query(None)
     , availability         : Optional[str]  = Query(None, description = "AVAILABLE | EXPIRING | EXPIRED")
     , department_code      : Optional[str]  = Query(None)
+    , stock_scope          : Optional[str]  = Query(None, description = "DAILY | WEEKLY")
     , expiring_within_days : Optional[int]  = Query(None, description = "Optional expiry threshold in days")
     , limit                : int            = Query(100, ge = 1, le = 500)
     , offset               : int            = Query(0, ge = 0)
@@ -187,6 +188,7 @@ def list_stock_batches(
         , medicine_id          = medicine_id
         , availability         = availability
         , department_code      = effective_dept
+        , stock_scope          = stock_scope
         , expiring_within_days = expiring_within_days
         , limit                = limit
         , offset               = offset
@@ -240,6 +242,7 @@ def delete_writeoff(
 def list_movements(
     medicine_id       : Optional[UUID] = Query(None)
     , department_code : Optional[str]  = Query(None)
+    , stock_scope     : Optional[str]  = Query(None, description = "DAILY | WEEKLY")
     , limit           : int            = Query(100, ge = 1, le = 500)
     , session         : Session        = Depends(getSession)
     , current_user    : USER_MODEL     = Depends(
@@ -253,6 +256,7 @@ def list_movements(
         session           = session
         , medicine_id     = medicine_id
         , department_code = effective_dept
+        , stock_scope     = stock_scope
         , limit           = limit
     )
     return IResponseBase(data = rows, total = len(rows))
