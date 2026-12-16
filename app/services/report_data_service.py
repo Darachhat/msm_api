@@ -265,7 +265,7 @@ class ReportDataService:
                     else None
                 )
                 _append_unique(borrow_patients_map, mid, p_name)
-                if sb.note and sb.note.strip() != "Borrowed / out-of-stock usage":
+                if sb.note and sb.note.strip() != "Borrowed / out-of-stock usage" and not sb.note.strip().startswith("DAILY_BATCH:"):
                     _append_unique(borrow_notes_map, mid, sb.note)
 
         # Fetch saved requisition (requested_qty / supplied_qty) stored at end_date

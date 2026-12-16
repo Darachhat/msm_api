@@ -49,6 +49,7 @@ class StockBatchCreate(BaseModel):
     medicine_id     : Optional[UUID] = None
     medicine_code   : Optional[str]  = None
     stock_scope     : str            = "DAILY"  # DAILY | WEEKLY
+    is_borrowed     : bool           = False
     batch_no        : Optional[str]  = None
     source          : Optional[str]  = None
     total_qty       : Decimal        = Field(..., gt = 0)
@@ -61,6 +62,7 @@ class StockBatchBulkItem(BaseModel):
     medicine_id   : Optional[UUID] = None
     medicine_code : Optional[str]  = None
     stock_scope   : Optional[str]  = None  # DAILY | WEEKLY (defaults to parent payload.stock_scope)
+    is_borrowed   : Optional[bool] = None
     batch_no      : Optional[str]  = None
     source        : Optional[str]  = None
     total_qty     : Decimal        = Field(..., gt = 0)
@@ -72,6 +74,7 @@ class StockBatchBulkItem(BaseModel):
 class StockBatchBulkCreate(BaseModel):
     department_code : str                      = "SURGICAL_ICU"
     stock_scope     : str                      = "DAILY"  # DAILY | WEEKLY
+    is_borrowed     : bool                     = False
     items           : List[StockBatchBulkItem] = Field(..., min_length = 1, max_length = 200)
 
 

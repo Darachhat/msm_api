@@ -499,7 +499,7 @@ class DispensingService:
         , offset          : int            = 0
         , day_start_time  : Optional[str]  = None
     ) -> Tuple[List[DispensingLineResponse], int]:
-        effective_day_start = day_start_time or cls._day_start_time(session, "USAGE_LIST")
+        effective_day_start = day_start_time or "00:00"
         query = (
             session.query(PATIENT_DISPENSING_ITEM_MODEL)
             .join(
@@ -1031,8 +1031,9 @@ class DispensingService:
         , target_date     : Optional[date] = None
         , department_code : Optional[str]  = None
     ) -> dict:
-        day_start = cls._day_start_time(session)
-        today_d   = target_date or utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
+        day_start      = cls._day_start_time(session)
+        actual_today   = utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
+        today_d        = min(target_date, actual_today) if target_date else actual_today
         t_start, t_end = phnom_penh_cutoff_utc_bounds(today_d, today_d, day_start)
 
         query = (
@@ -1134,7 +1135,8 @@ class DispensingService:
             y_query = y_query.filter(PATIENT_DISPENSING_MODEL.department_code == department_code)
         prev_records = y_query.all()
 
-        dispense_dt      = utc_now_naive() if day_d == today_d else (t_start + timedelta(minutes=1))
+        now_utc          = utc_now_naive()
+        dispense_dt      = now_utc if (day_d == today_d and t_start <= now_utc < t_end) else (t_start + timedelta(minutes=1))
         created_count    = 0
         touched_patients = set()
         skipped          = []
@@ -1228,7 +1230,8 @@ class DispensingService:
         non-discharged patients (date_out IS NULL) from their previous day's usage.
         """
         day_start      = cls._day_start_time(session)
-        today_d        = target_date or utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
+        actual_today   = utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
+        today_d        = min(target_date, actual_today) if target_date else actual_today
         lookback_start = today_d - timedelta(days=30)
         lb_utc, t_end  = phnom_penh_cutoff_utc_bounds(lookback_start, today_d, day_start)
 
@@ -1325,7 +1328,8 @@ class DispensingService:
         , department_code : Optional[str]        = None
     ) -> dict:
         day_start      = cls._day_start_time(session)
-        today_d        = target_date or utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
+        actual_today   = utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
+        today_d        = min(target_date, actual_today) if target_date else actual_today
         t_start, t_end = phnom_penh_cutoff_utc_bounds(today_d, today_d, day_start)
 
         query = session.query(PATIENT_DISPENSING_MODEL).filter(
@@ -1482,7 +1486,7 @@ class DispensingService:
         , offset          : int            = 0
         , day_start_time  : Optional[str]  = None
     ) -> Tuple[List[DispensingResponse], int]:
-        effective_day_start = day_start_time or cls._day_start_time(session, "USAGE_LIST")
+        effective_day_start = day_start_time or "00:00"
         query = (
             session.query(PATIENT_DISPENSING_MODEL)
             .options(
