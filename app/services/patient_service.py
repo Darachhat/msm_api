@@ -389,19 +389,29 @@ class PatientService:
                     , PATIENT_MODEL.diagnostic.ilike(pattern)
                 )
             )
-        if admission_status:
-            st = admission_status.strip().upper()
-            if st == "ADMITTED":
-                query = query.filter(PATIENT_MODEL.date_out.is_(None))
-            elif st == "DISCHARGED":
-                query = query.filter(PATIENT_MODEL.date_out.is_not(None))
+        st = (admission_status or "").strip().upper()
+        dt_filter = (discharge_type or "").strip().upper()
+        if st == "ADMITTED":
+            query = query.filter(PATIENT_MODEL.date_out.is_(None))
+        elif st == "DISCHARGED":
+            query = query.filter(PATIENT_MODEL.date_out.is_not(None))
         if sex:
             query = query.filter(PATIENT_MODEL.sex == sex.strip().upper())
-        if discharge_type:
-            query = query.filter(PATIENT_MODEL.discharge_type == discharge_type.strip().upper())
+        if dt_filter:
+            query = query.filter(PATIENT_MODEL.discharge_type_code == dt_filter)
         if date_in:
             s_utc, e_utc = phnom_penh_day_utc_bounds(date_in)
-            query = query.filter(PATIENT_MODEL.date_in >= s_utc, PATIENT_MODEL.date_in <= e_utc)
+            if st == "DISCHARGED" or dt_filter:
+                query = query.filter(
+                    PATIENT_MODEL.date_out.is_not(None)
+                    , PATIENT_MODEL.date_out >= s_utc
+                    , PATIENT_MODEL.date_out <= e_utc
+                )
+            else:
+                query = query.filter(
+                    PATIENT_MODEL.date_in <= e_utc
+                    , or_(PATIENT_MODEL.date_out.is_(None), PATIENT_MODEL.date_out >= s_utc)
+                )
         if start_date:
             s_utc, _ = phnom_penh_day_utc_bounds(start_date)
             query = query.filter(PATIENT_MODEL.date_in >= s_utc)
