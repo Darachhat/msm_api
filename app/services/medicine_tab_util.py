@@ -1,5 +1,7 @@
 from typing import List, Optional
 
+from sqlalchemy import or_
+
 from app.models.base_data_model import MEDICINE_MODEL
 
 # Old front-end name kept as an alias for the TABLET category.
@@ -19,6 +21,8 @@ def tab_condition(tabs: Optional[str]):
     codes = tab_codes(tabs)
     if not codes:
         return None
+    if "NARCOTIC" in codes:
+        return or_(MEDICINE_MODEL.category_code.in_(codes), MEDICINE_MODEL.is_narcotic.is_(True))
     return MEDICINE_MODEL.category_code.in_(codes)
 
 

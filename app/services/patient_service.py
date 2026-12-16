@@ -420,11 +420,15 @@ class PatientService:
             query = query.filter(PATIENT_MODEL.date_in <= e_utc)
 
         total = query.count()
+        trimmed_bed = func.nullif(func.trim(PATIENT_MODEL.bed_no), "")
         rows  = (
             query.order_by(
-                PATIENT_MODEL.date_in.desc()
+                trimmed_bed.is_(None).asc()
+                , func.length(trimmed_bed).asc()
+                , trimmed_bed.asc()
+                , PATIENT_MODEL.date_in.desc()
                 , PATIENT_MODEL.created_datetime.desc()
-                , PATIENT_MODEL.full_name
+                , PATIENT_MODEL.full_name.asc()
             )
             .offset(offset)
             .limit(limit)
