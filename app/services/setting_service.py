@@ -918,49 +918,82 @@ class SettingService:
 
 
     # --- App Settings (base_data.app_setting) ---
-    @staticmethod
-    def get_app_settings(session: Session) -> AppSettingResponse:
-        idle_minutes = 2
+    _APP_SETTING_META: Dict[str, Tuple[str, str]] = {
+        "idle_timeout_minutes" : ("2", "Auto-logout timeout in minutes after user inactivity (0 = disabled)")
+        , "default_lang"       : ("km", "System default UI language for all users (km | en)")
+        , "default_theme"      : ("light", "System default UI brightness theme (light | system | dark)")
+        , "default_style"      : ("navy", "System default UI color style")
+        , "default_font_size"  : ("md", "System default UI font size (xs | sm | md | lg)")
+        , "default_menu_type"  : ("expanded", "System default menu layout (compact | expanded | top)")
+        , "default_table_layout": ("classic", "System default table layout (classic | compact)")
+    }
+
+    @classmethod
+    def get_app_settings(cls, session: Session) -> AppSettingResponse:
+        vals: Dict[str, str] = {k: default for k, (default, _) in cls._APP_SETTING_META.items()}
         try:
-            row = (
+            rows = (
                 session.query(APP_SETTING_MODEL)
                 .filter(
-                    APP_SETTING_MODEL.key == "idle_timeout_minutes"
+                    APP_SETTING_MODEL.key.in_(list(cls._APP_SETTING_META.keys()))
                     , APP_SETTING_MODEL.deleted_datetime.is_(None)
                 )
-                .first()
+                .all()
             )
-            if row and row.value is not None:
-                parsed = int(row.value)
-                if 0 <= parsed <= 1440:
-                    idle_minutes = parsed
+            for row in rows:
+                if row.value is not None and row.key in vals:
+                    vals[row.key] = str(row.value).strip()
         except Exception:
             session.rollback()
-        return AppSettingResponse(idle_timeout_minutes = idle_minutes)
 
-    @staticmethod
-    def update_app_settings(session: Session, payload: AppSettingUpdate, username: str) -> AppSettingResponse:
-        now = utc_now_naive()
-        row = (
-            session.query(APP_SETTING_MODEL)
-            .filter(APP_SETTING_MODEL.key == "idle_timeout_minutes")
-            .first()
+        idle_minutes = 2
+        try:
+            parsed = int(vals["idle_timeout_minutes"])
+            if 0 <= parsed <= 1440:
+                idle_minutes = parsed
+        except (ValueError, TypeError):
+            pass
+
+        return AppSettingResponse(
+            idle_timeout_minutes   = idle_minutes
+            , default_lang         = vals["default_lang"] if vals["default_lang"] in ("km", "en") else "km"
+            , default_theme        = vals["default_theme"] if vals["default_theme"] in ("light", "system", "dark") else "light"
+            , default_style        = vals["default_style"] if vals["default_style"] in ("navy", "navy-glass", "ocean", "sand", "sky", "sky-glass", "aurora", "emerald", "slate") else "navy"
+            , default_font_size    = vals["default_font_size"] if vals["default_font_size"] in ("xs", "sm", "md", "lg") else "md"
+            , default_menu_type    = vals["default_menu_type"] if vals["default_menu_type"] in ("compact", "expanded", "top") else "expanded"
+            , default_table_layout = vals["default_table_layout"] if vals["default_table_layout"] in ("classic", "compact") else "classic"
         )
-        if row:
-            row.value            = str(payload.idle_timeout_minutes)
-            row.status_code      = STATUS_CODE_ENUM.ACTIVE.value
-            row.deleted_datetime = None
-            row.deleted_by       = None
-            row.updated_by       = username
-            row.updated_datetime = now
-        else:
-            row = APP_SETTING_MODEL(
-                key          = "idle_timeout_minutes"
-                , value      = str(payload.idle_timeout_minutes)
-                , description = "Auto-logout timeout in minutes after user inactivity (0 = disabled)"
-                , created_by = username
+
+    @classmethod
+    def update_app_settings(cls, session: Session, payload: AppSettingUpdate, username: str) -> AppSettingResponse:
+        now  = utc_now_naive()
+        data = payload.model_dump(exclude_unset = True)
+        for key, value in data.items():
+            if value is None or key not in cls._APP_SETTING_META:
+                continue
+            _, desc = cls._APP_SETTING_META[key]
+            row = (
+                session.query(APP_SETTING_MODEL)
+                .filter(APP_SETTING_MODEL.key == key)
+                .first()
             )
-            session.add(row)
+            if row:
+                row.value            = str(value)
+                row.status_code      = STATUS_CODE_ENUM.ACTIVE.value
+                row.deleted_datetime = None
+                row.deleted_by       = None
+                row.updated_by       = username
+                row.updated_datetime = now
+            else:
+                session.add(
+                    APP_SETTING_MODEL(
+                        key           = key
+                        , value       = str(value)
+                        , description = desc
+                        , status_code = STATUS_CODE_ENUM.ACTIVE.value
+                        , created_by  = username
+                    )
+                )
         session.commit()
-        logger.info("SettingService.update_app_settings: updated", f"idle_timeout_minutes: {payload.idle_timeout_minutes}", f"username: {username}")
-        return AppSettingResponse(idle_timeout_minutes = payload.idle_timeout_minutes)
+        logger.info("SettingService.update_app_settings: updated", f"keys: {list(data.keys())}", f"username: {username}")
+        return cls.get_app_settings(session)

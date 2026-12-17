@@ -216,7 +216,19 @@ class DoctorUpdate(BaseModel):
 
 class AppSettingResponse(BaseModel):
     idle_timeout_minutes : int = Field(2, ge = 0, le = 1440)
+    default_lang         : str = Field("km")
+    default_theme        : str = Field("light")
+    default_style        : str = Field("navy")
+    default_font_size    : str = Field("md")
+    default_menu_type    : str = Field("expanded")
+    default_table_layout : str = Field("classic")
 
 
 class AppSettingUpdate(BaseModel):
-    idle_timeout_minutes : int = Field(..., ge = 0, le = 1440)
+    idle_timeout_minutes : Optional[int] = Field(None, ge = 0, le = 1440)
+    default_lang         : Optional[str] = Field(None, pattern = r"^(km|en)$")
+    default_theme        : Optional[str] = Field(None, pattern = r"^(light|system|dark)$")
+    default_style        : Optional[str] = Field(None, pattern = r"^(navy|navy-glass|ocean|sand|sky|sky-glass|aurora|emerald|slate)$")
+    default_font_size    : Optional[str] = Field(None, pattern = r"^(xs|sm|md|lg)$")
+    default_menu_type    : Optional[str] = Field(None, pattern = r"^(compact|expanded|top)$")
+    default_table_layout : Optional[str] = Field(None, pattern = r"^(classic|compact)$")
