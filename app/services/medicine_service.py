@@ -5,7 +5,7 @@ from typing   import Dict, List, Optional
 from uuid     import UUID, uuid4
 
 from fastapi        import HTTPException, status
-from sqlalchemy     import and_, or_
+from sqlalchemy     import and_, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.constants         import utc_now_naive
@@ -269,9 +269,100 @@ class MedicineService:
         return row
 
 
+    @staticmethod
+    def _find_matching_medicine(
+        session         : Session
+        , name          : str
+        , category_code : str
+        , form_code     : str
+        , dosage        : Optional[str]
+        , exclude_id    : Optional[UUID] = None
+    ) -> Optional[MEDICINE_MODEL]:
+        """Find a non-deleted medicine matching (name, category_code, form_code, dosage) case-insensitively.
+        Prefers an ACTIVE match over an INACTIVE match if both exist.
+        """
+        norm_name   = (name or "").strip().lower()
+        norm_dosage = (dosage or "").strip().lower()
+        query = (
+            session.query(MEDICINE_MODEL)
+            .filter(
+                MEDICINE_MODEL.deleted_datetime.is_(None)
+                , MEDICINE_MODEL.status_code != STATUS_CODE_ENUM.DELETED.value
+                , func.lower(func.trim(MEDICINE_MODEL.name)) == norm_name
+                , MEDICINE_MODEL.category_code == category_code
+                , MEDICINE_MODEL.form_code == form_code
+                , func.lower(func.trim(func.coalesce(MEDICINE_MODEL.dosage, ""))) == norm_dosage
+            )
+        )
+        if exclude_id is not None:
+            query = query.filter(MEDICINE_MODEL.id != exclude_id)
+        matches = query.all()
+        for m in matches:
+            if m.status_code == STATUS_CODE_ENUM.ACTIVE.value:
+                return m
+        return matches[0] if matches else None
+
+
     @classmethod
     def create_medicine(cls, session: Session, payload: MedicineCreate, username: str) -> MedicineResponse:
-        code = (payload.code or "").strip() or _generate_medicine_code(payload.name)
+        category = cls._require_category(session, payload.category_code)
+        cls._require_form(session, payload.form_code)
+
+        clean_name   = payload.name.strip()
+        clean_dosage = payload.dosage.strip() if payload.dosage else None
+
+        existing_match = cls._find_matching_medicine(
+            session         = session
+            , name          = clean_name
+            , category_code = payload.category_code
+            , form_code     = payload.form_code
+            , dosage        = clean_dosage
+        )
+        if existing_match:
+            if existing_match.status_code == STATUS_CODE_ENUM.ACTIVE.value:
+                logger.warn(
+                    "MedicineService.create_medicine: duplicate active medicine"
+                    , f"existing_id: {existing_match.id}"
+                    , f"name: {clean_name}"
+                    , f"category_code: {payload.category_code}"
+                    , f"form_code: {payload.form_code}"
+                    , f"dosage: {clean_dosage}"
+                    , f"username: {username}"
+                )
+                raise HTTPException(
+                    status_code = status.HTTP_409_CONFLICT
+                    , detail    = "Medicine with the same name, category, form, and dosage already exists."
+                )
+
+            # Reactivate the matching INACTIVE medicine instead of creating a duplicate row
+            existing_match.name             = clean_name
+            existing_match.dosage           = clean_dosage
+            existing_match.is_narcotic      = bool(category.is_narcotic)
+            existing_match.status_code      = STATUS_CODE_ENUM.ACTIVE.value
+            if payload.unit_label is not None:
+                existing_match.unit_label = payload.unit_label
+            if payload.narcotic_doc_no is not None:
+                existing_match.narcotic_doc_no = payload.narcotic_doc_no
+            if payload.sort_order:
+                existing_match.sort_order = payload.sort_order
+            if payload.min_stock is not None:
+                existing_match.min_stock = payload.min_stock
+            if payload.note is not None:
+                existing_match.note = payload.note
+            existing_match.updated_by       = username
+            existing_match.updated_datetime = utc_now_naive()
+            session.commit()
+            session.refresh(existing_match)
+            med = cls.get_medicine(session, existing_match.id)
+            logger.info(
+                "MedicineService.create_medicine: reactivated inactive medicine"
+                , f"medicine_id: {med.id}"
+                , f"code: {med.code}"
+                , f"username: {username}"
+            )
+            return cls._to_response(med)
+
+        code = (payload.code or "").strip() or _generate_medicine_code(clean_name)
         existing = session.query(MEDICINE_MODEL).filter(MEDICINE_MODEL.code == code).first()
         if existing:
             logger.warn(
@@ -284,12 +375,12 @@ class MedicineService:
                 , detail    = "Medicine code already exists."
             )
 
-        data         = payload.model_dump()
-        data["code"] = code
-        category     = cls._require_category(session, payload.category_code)
-        cls._require_form(session, payload.form_code)
+        data                = payload.model_dump()
+        data["code"]        = code
+        data["name"]        = clean_name
+        data["dosage"]      = clean_dosage
         data["is_narcotic"] = bool(category.is_narcotic)
-        med          = MEDICINE_MODEL(
+        med                 = MEDICINE_MODEL(
             **data
             , created_by = username
         )
@@ -323,6 +414,35 @@ class MedicineService:
             data.pop("is_narcotic", None)  # narcotic follows the medicine type
         if data.get("form_code"):
             cls._require_form(session, data["form_code"])
+        if "name" in data and data["name"] is not None:
+            data["name"] = data["name"].strip()
+        if "dosage" in data and data["dosage"] is not None:
+            data["dosage"] = data["dosage"].strip() or None
+
+        eff_name   = data.get("name", med.name)
+        eff_cat    = data.get("category_code", med.category_code)
+        eff_form   = data.get("form_code", med.form_code)
+        eff_dosage = data.get("dosage", med.dosage)
+        existing_match = cls._find_matching_medicine(
+            session         = session
+            , name          = eff_name
+            , category_code = eff_cat
+            , form_code     = eff_form
+            , dosage        = eff_dosage
+            , exclude_id    = med.id
+        )
+        if existing_match and existing_match.status_code == STATUS_CODE_ENUM.ACTIVE.value:
+            logger.warn(
+                "MedicineService.update_medicine: duplicate active medicine"
+                , f"medicine_id: {medicine_id}"
+                , f"existing_id: {existing_match.id}"
+                , f"username: {username}"
+            )
+            raise HTTPException(
+                status_code = status.HTTP_409_CONFLICT
+                , detail    = "Medicine with the same name, category, form, and dosage already exists."
+            )
+
         for field, value in data.items():
             setattr(med, field, value)
         med.updated_by       = username
