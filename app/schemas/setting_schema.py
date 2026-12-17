@@ -232,3 +232,56 @@ class AppSettingUpdate(BaseModel):
     default_font_size    : Optional[str] = Field(None, pattern = r"^(xs|sm|md|lg)$")
     default_menu_type    : Optional[str] = Field(None, pattern = r"^(compact|expanded|top)$")
     default_table_layout : Optional[str] = Field(None, pattern = r"^(classic|compact)$")
+
+
+class StorageAccountResponse(BaseModel):
+    id                       : UUID
+    code                     : str
+    name                     : str
+    provider                 : str           = "CLOUDFLARE_R2"
+    account_id               : Optional[str] = None
+    endpoint_url             : str
+    bucket_name              : str
+    access_key_id            : str
+    secret_key_masked        : str           = ""
+    region                   : str           = "auto"
+    presigned_expire_seconds : int           = 3600
+    is_default               : bool          = False
+    note                     : Optional[str] = None
+    status_code              : str           = "ACTIVE"
+    file_count               : int           = 0
+
+    model_config = ConfigDict(from_attributes = True)
+
+
+class StorageAccountCreate(BaseModel):
+    code                     : Optional[str] = Field(None, min_length = 2, max_length = 50, pattern = r"^[A-Za-z0-9_-]+$")
+    name                     : str           = Field(..., min_length = 1, max_length = 150)
+    account_id               : Optional[str] = Field(None, max_length = 120)
+    endpoint_url             : Optional[str] = Field(None, max_length = 500)
+    bucket_name              : str           = Field("medicine-stock-reports", min_length = 1, max_length = 150)
+    access_key_id            : str           = Field(..., min_length = 1, max_length = 255)
+    secret_access_key        : str           = Field(..., min_length = 1, max_length = 500)
+    region                   : str           = Field("auto", max_length = 50)
+    presigned_expire_seconds : int           = Field(3600, ge = 60, le = 604800)
+    is_default               : bool          = False
+    note                     : Optional[str] = None
+
+
+class StorageAccountUpdate(BaseModel):
+    name                     : Optional[str]  = Field(None, min_length = 1, max_length = 150)
+    account_id               : Optional[str]  = Field(None, max_length = 120)
+    endpoint_url             : Optional[str]  = Field(None, max_length = 500)
+    bucket_name              : Optional[str]  = Field(None, min_length = 1, max_length = 150)
+    access_key_id            : Optional[str]  = Field(None, min_length = 1, max_length = 255)
+    secret_access_key        : Optional[str]  = Field(None, max_length = 500)
+    region                   : Optional[str]  = Field(None, max_length = 50)
+    presigned_expire_seconds : Optional[int]  = Field(None, ge = 60, le = 604800)
+    is_default               : Optional[bool] = None
+    note                     : Optional[str]  = None
+    status_code              : Optional[str]  = None
+
+
+class StorageAccountTestResult(BaseModel):
+    ok      : bool
+    message : str

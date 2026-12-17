@@ -291,3 +291,24 @@ class APP_SETTING_MODEL(Base):
     key         : Mapped[str]           = mapped_column(String(100), nullable=False, unique=True)
     value       : Mapped[str]           = mapped_column(String(500), nullable=False)
     description : Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class STORAGE_ACCOUNT_MODEL(Base):
+    """base_data.storage_account — Multi-account Cloudflare R2 object storage credentials."""
+
+    __tablename__  = "storage_account"
+    __table_args__ = {"schema": "base_data"}
+
+    id                       : Mapped[uuid.UUID]     = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    code                     : Mapped[str]           = mapped_column(String(50), nullable=False, unique=True)
+    name                     : Mapped[str]           = mapped_column(String(150), nullable=False)
+    provider                 : Mapped[str]           = mapped_column(String(50), nullable=False, default="CLOUDFLARE_R2")
+    account_id               : Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    endpoint_url             : Mapped[str]           = mapped_column(String(500), nullable=False)
+    bucket_name              : Mapped[str]           = mapped_column(String(150), nullable=False, default="medicine-stock-reports")
+    access_key_id            : Mapped[str]           = mapped_column(String(255), nullable=False)
+    secret_access_key_enc    : Mapped[str]           = mapped_column(Text, nullable=False)
+    region                   : Mapped[str]           = mapped_column(String(50), nullable=False, default="auto")
+    presigned_expire_seconds : Mapped[int]           = mapped_column(Integer, nullable=False, default=3600)
+    is_default               : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=False)
+    note                     : Mapped[Optional[str]] = mapped_column(Text, nullable=True)

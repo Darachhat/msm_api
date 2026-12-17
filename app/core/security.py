@@ -198,3 +198,47 @@ def decode_token(
     if expected_type and payload.get("type") != expected_type:
         raise jwt.InvalidTokenError(f"Expected token type '{expected_type}'.")
     return payload
+
+
+_ENC_PREFIX = "enc:"
+
+
+def _fernet_instance():
+    import base64
+    from cryptography.fernet import Fernet
+
+    seed = (
+        settings.STORAGE_ENCRYPTION_KEY
+        or settings.JWT_PRIVATE_KEY
+        or f"{settings.DB_NAME}:{settings.DB_USER}:{settings.JWT_ISSUER}"
+    )
+    key = base64.urlsafe_b64encode(hashlib.sha256(seed.encode("utf-8")).digest())
+    return Fernet(key)
+
+
+def encrypt_secret(plaintext: str) -> str:
+    """Encrypt a sensitive credential (e.g. R2 secret key) before persisting to DB."""
+    if not plaintext:
+        return ""
+    if plaintext.startswith(_ENC_PREFIX):
+        return plaintext
+    token = _fernet_instance().encrypt(plaintext.encode("utf-8")).decode("ascii")
+    return f"{_ENC_PREFIX}{token}"
+
+
+def decrypt_secret(stored: str) -> str:
+    """Decrypt a stored credential; tolerates legacy unencrypted values if present."""
+    if not stored:
+        return ""
+    if not stored.startswith(_ENC_PREFIX):
+        return stored
+    raw = stored[len(_ENC_PREFIX):].encode("ascii")
+    return _fernet_instance().decrypt(raw).decode("utf-8")
+
+
+def mask_secret(secret: str) -> str:
+    """Return a safe masked representation (e.g. '••••••••ab12') for UI display."""
+    if not secret:
+        return ""
+    tail = secret[-4:] if len(secret) > 6 else ""
+    return f"••••••••{tail}"

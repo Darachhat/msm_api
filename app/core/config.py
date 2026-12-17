@@ -47,7 +47,8 @@ class Settings(BaseSettings):
     LOGIN_RATE_LIMIT_WINDOW_SECONDS : int = 300
 
 
-    # Cloudflare R2 (optional fallback; primary config lives in auth.system CLOUDFLARE_R2)
+    # Cloudflare R2 (optional fallback; primary config lives in base_data.storage_account)
+    STORAGE_ENCRYPTION_KEY      : str = ""
     R2_ACCOUNT_ID               : str = ""
     R2_ENDPOINT_URL             : str = ""
     R2_ACCESS_KEY_ID            : str = ""

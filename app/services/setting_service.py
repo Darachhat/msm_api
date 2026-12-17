@@ -10,9 +10,17 @@ from sqlalchemy.orm import Session
 from app.core.constants         import utc_now_naive
 from app.core.enum              import STATUS_CODE_ENUM, is_admin_role
 from app.core.log               import logger
-from app.core.security          import hash_password
-from app.models.base_data_model import APP_SETTING_MODEL, DOCTOR_MODEL, PAYMENT_METHOD_MODEL, REPORT_TYPE_MODEL, ROLE_MODEL, SHIFT_MODEL
-from app.models.data_model      import PATIENT_DISPENSING_MODEL, REFRESH_TOKEN_MODEL, USER_MODEL
+from app.core.security          import decrypt_secret, encrypt_secret, hash_password, mask_secret
+from app.models.base_data_model import (
+    APP_SETTING_MODEL
+    , DOCTOR_MODEL
+    , PAYMENT_METHOD_MODEL
+    , REPORT_TYPE_MODEL
+    , ROLE_MODEL
+    , SHIFT_MODEL
+    , STORAGE_ACCOUNT_MODEL
+)
+from app.models.data_model      import FILE_OBJECT_MODEL, PATIENT_DISPENSING_MODEL, REFRESH_TOKEN_MODEL, USER_MODEL
 from app.models.track_model     import AUTH_AUDIT_LOG_MODEL
 from app.schemas.setting_schema import (
     AppSettingResponse
@@ -31,10 +39,15 @@ from app.schemas.setting_schema import (
     , ShiftCreate
     , ShiftSettingResponse
     , ShiftUpdate
+    , StorageAccountCreate
+    , StorageAccountResponse
+    , StorageAccountTestResult
+    , StorageAccountUpdate
     , UserCreateByAdmin
     , UserUpdateByAdmin
 )
 from app.services.permission_service import PermissionService
+from app.services.r2_object_service  import R2ObjectService
 
 
 def _generate_role_code(name: str) -> str:
@@ -997,3 +1010,247 @@ class SettingService:
         session.commit()
         logger.info("SettingService.update_app_settings: updated", f"keys: {list(data.keys())}", f"username: {username}")
         return cls.get_app_settings(session)
+
+
+    # --- Cloudflare R2 Storage Accounts (base_data.storage_account) ---
+    @staticmethod
+    def _resolve_r2_endpoint(account_id: Optional[str], endpoint_url: Optional[str]) -> str:
+        ep = (endpoint_url or "").strip().rstrip("/")
+        if ep:
+            return ep
+        aid = (account_id or "").strip()
+        if aid:
+            return f"https://{aid}.r2.cloudflarestorage.com"
+        raise HTTPException(
+            status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+            , detail    = "Provide either account_id or endpoint_url."
+        )
+
+    @staticmethod
+    def _storage_file_counts(session: Session) -> Dict[UUID, int]:
+        rows = (
+            session.query(FILE_OBJECT_MODEL.storage_account_id, func.count(FILE_OBJECT_MODEL.id))
+            .filter(
+                FILE_OBJECT_MODEL.storage_account_id.isnot(None)
+                , FILE_OBJECT_MODEL.deleted_datetime.is_(None)
+            )
+            .group_by(FILE_OBJECT_MODEL.storage_account_id)
+            .all()
+        )
+        return {aid: cnt for aid, cnt in rows}
+
+    @staticmethod
+    def _to_storage_response(row: STORAGE_ACCOUNT_MODEL, file_count: int = 0) -> StorageAccountResponse:
+        plain_secret = ""
+        try:
+            plain_secret = decrypt_secret(row.secret_access_key_enc)
+        except Exception:
+            plain_secret = ""
+        return StorageAccountResponse(
+            id                         = row.id
+            , code                     = row.code
+            , name                     = row.name
+            , provider                 = row.provider
+            , account_id               = row.account_id
+            , endpoint_url             = row.endpoint_url
+            , bucket_name              = row.bucket_name
+            , access_key_id            = row.access_key_id
+            , secret_key_masked        = mask_secret(plain_secret) if plain_secret else "••••••••"
+            , region                   = row.region
+            , presigned_expire_seconds = row.presigned_expire_seconds
+            , is_default               = bool(row.is_default)
+            , note                     = row.note
+            , status_code              = row.status_code
+            , file_count               = file_count
+        )
+
+    @staticmethod
+    def _get_storage_account(session: Session, account_id: UUID) -> STORAGE_ACCOUNT_MODEL:
+        row = (
+            session.query(STORAGE_ACCOUNT_MODEL)
+            .filter(
+                STORAGE_ACCOUNT_MODEL.id == account_id
+                , STORAGE_ACCOUNT_MODEL.deleted_datetime.is_(None)
+            )
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "Storage account not found.")
+        return row
+
+    @classmethod
+    def list_storage_accounts(cls, session: Session) -> List[StorageAccountResponse]:
+        rows = (
+            session.query(STORAGE_ACCOUNT_MODEL)
+            .filter(
+                STORAGE_ACCOUNT_MODEL.deleted_datetime.is_(None)
+                , STORAGE_ACCOUNT_MODEL.status_code != STATUS_CODE_ENUM.DELETED.value
+            )
+            .order_by(STORAGE_ACCOUNT_MODEL.is_default.desc(), STORAGE_ACCOUNT_MODEL.created_datetime.asc())
+            .all()
+        )
+        counts = cls._storage_file_counts(session)
+        return [cls._to_storage_response(r, counts.get(r.id, 0)) for r in rows]
+
+    @classmethod
+    def create_storage_account(
+        cls
+        , session  : Session
+        , payload  : StorageAccountCreate
+        , username : str
+    ) -> StorageAccountResponse:
+        endpoint_url = cls._resolve_r2_endpoint(payload.account_id, payload.endpoint_url)
+        raw_code     = (payload.code or "").strip().upper()
+        if not raw_code:
+            slug     = re.sub(r"[^A-Z0-9]+", "_", payload.name.upper()).strip("_")[:30] or "R2"
+            raw_code = f"{slug}_{uuid4().hex[:6].upper()}"
+
+        dup = session.query(STORAGE_ACCOUNT_MODEL).filter(STORAGE_ACCOUNT_MODEL.code == raw_code).first()
+        if dup:
+            raise HTTPException(status_code = status.HTTP_409_CONFLICT, detail = "Storage account code already exists.")
+
+        has_any_default = (
+            session.query(STORAGE_ACCOUNT_MODEL.id)
+            .filter(
+                STORAGE_ACCOUNT_MODEL.is_default.is_(True)
+                , STORAGE_ACCOUNT_MODEL.deleted_datetime.is_(None)
+            )
+            .first()
+            is not None
+        )
+        make_default = bool(payload.is_default) or (not has_any_default)
+        if make_default:
+            session.query(STORAGE_ACCOUNT_MODEL).filter(
+                STORAGE_ACCOUNT_MODEL.is_default.is_(True)
+                , STORAGE_ACCOUNT_MODEL.deleted_datetime.is_(None)
+            ).update({"is_default": False, "updated_by": username, "updated_datetime": utc_now_naive()})
+
+        row = STORAGE_ACCOUNT_MODEL(
+            code                       = raw_code
+            , name                     = payload.name.strip()
+            , provider                 = "CLOUDFLARE_R2"
+            , account_id               = (payload.account_id or "").strip() or None
+            , endpoint_url             = endpoint_url
+            , bucket_name              = payload.bucket_name.strip()
+            , access_key_id            = payload.access_key_id.strip()
+            , secret_access_key_enc    = encrypt_secret(payload.secret_access_key.strip())
+            , region                   = (payload.region or "auto").strip()
+            , presigned_expire_seconds = payload.presigned_expire_seconds
+            , is_default               = make_default
+            , note                     = (payload.note or "").strip() or None
+            , status_code              = STATUS_CODE_ENUM.ACTIVE.value
+            , created_by               = username
+        )
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        R2ObjectService.invalidate_cache()
+        logger.info("SettingService.create_storage_account: created", f"code: {row.code}", f"username: {username}")
+        return cls._to_storage_response(row, 0)
+
+    @classmethod
+    def update_storage_account(
+        cls
+        , session    : Session
+        , account_id : UUID
+        , payload    : StorageAccountUpdate
+        , username   : str
+    ) -> StorageAccountResponse:
+        row  = cls._get_storage_account(session, account_id)
+        data = payload.model_dump(exclude_unset = True)
+
+        if "status_code" in data:
+            sc = data["status_code"]
+            if sc is None:
+                data.pop("status_code")
+            elif sc not in (STATUS_CODE_ENUM.ACTIVE.value, STATUS_CODE_ENUM.INACTIVE.value):
+                raise HTTPException(
+                    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                    , detail    = "status_code must be ACTIVE or INACTIVE."
+                )
+
+        if "name" in data and data["name"] is not None:
+            row.name = data["name"].strip()
+        if "account_id" in data:
+            row.account_id = (data["account_id"] or "").strip() or None
+        if "endpoint_url" in data or "account_id" in data:
+            row.endpoint_url = cls._resolve_r2_endpoint(
+                row.account_id
+                , data.get("endpoint_url", row.endpoint_url)
+            )
+        if "bucket_name" in data and data["bucket_name"] is not None:
+            row.bucket_name = data["bucket_name"].strip()
+        if "access_key_id" in data and data["access_key_id"] is not None:
+            row.access_key_id = data["access_key_id"].strip()
+        if "secret_access_key" in data and data["secret_access_key"]:
+            row.secret_access_key_enc = encrypt_secret(data["secret_access_key"].strip())
+        if "region" in data and data["region"] is not None:
+            row.region = data["region"].strip() or "auto"
+        if "presigned_expire_seconds" in data and data["presigned_expire_seconds"] is not None:
+            row.presigned_expire_seconds = data["presigned_expire_seconds"]
+        if "note" in data:
+            row.note = (data["note"] or "").strip() or None
+        if "status_code" in data:
+            row.status_code = data["status_code"]
+            if row.status_code != STATUS_CODE_ENUM.ACTIVE.value:
+                row.is_default = False
+
+        if data.get("is_default") is True:
+            if row.status_code != STATUS_CODE_ENUM.ACTIVE.value:
+                raise HTTPException(
+                    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                    , detail    = "Cannot set an inactive storage account as default."
+                )
+            session.query(STORAGE_ACCOUNT_MODEL).filter(
+                STORAGE_ACCOUNT_MODEL.id != row.id
+                , STORAGE_ACCOUNT_MODEL.is_default.is_(True)
+                , STORAGE_ACCOUNT_MODEL.deleted_datetime.is_(None)
+            ).update({"is_default": False, "updated_by": username, "updated_datetime": utc_now_naive()})
+            row.is_default = True
+        elif data.get("is_default") is False:
+            row.is_default = False
+
+        row.updated_by       = username
+        row.updated_datetime = utc_now_naive()
+        session.commit()
+        session.refresh(row)
+        R2ObjectService.invalidate_cache(row.id)
+        counts = cls._storage_file_counts(session)
+        logger.info("SettingService.update_storage_account: updated", f"code: {row.code}", f"username: {username}")
+        return cls._to_storage_response(row, counts.get(row.id, 0))
+
+    @classmethod
+    def delete_storage_account(cls, session: Session, account_id: UUID, username: str) -> dict:
+        row    = cls._get_storage_account(session, account_id)
+        counts = cls._storage_file_counts(session)
+        used   = counts.get(row.id, 0)
+        now    = utc_now_naive()
+
+        if used > 0:
+            row.status_code      = STATUS_CODE_ENUM.INACTIVE.value
+            row.is_default       = False
+            row.updated_by       = username
+            row.updated_datetime = now
+            session.commit()
+            R2ObjectService.invalidate_cache(row.id)
+            return {"id": str(row.id), "deleted": False, "deactivated": True, "file_count": used}
+
+        row.status_code      = STATUS_CODE_ENUM.DELETED.value
+        row.is_default       = False
+        row.deleted_by       = username
+        row.deleted_datetime = now
+        session.commit()
+        R2ObjectService.invalidate_cache(row.id)
+        return {"id": str(row.id), "deleted": True, "deactivated": False, "file_count": 0}
+
+    @classmethod
+    def test_storage_account(cls, session: Session, account_id: UUID) -> StorageAccountTestResult:
+        row = cls._get_storage_account(session, account_id)
+        ok, msg = R2ObjectService.test_connection(
+            endpoint_url        = row.endpoint_url
+            , access_key_id     = row.access_key_id
+            , secret_access_key = decrypt_secret(row.secret_access_key_enc)
+            , bucket_name       = row.bucket_name
+            , region            = row.region
+        )
+        return StorageAccountTestResult(ok = ok, message = msg)

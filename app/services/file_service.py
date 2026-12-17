@@ -39,10 +39,16 @@ class FileService:
         date_prefix = utc_now_naive().strftime("%Y/%m/%d")
         object_key  = f"{module}/{date_prefix}/{path_code}{clean_ext}"
 
+        cfg         = R2ObjectService.resolve_config()
+        bucket_name = cfg.get("bucket_name") or settings.R2_BUCKET_NAME
+        account_id  = cfg.get("storage_account_id")
+
         R2ObjectService.upload_bytes(
-            object_key     = object_key
-            , data         = content
-            , content_type = mime_type
+            object_key           = object_key
+            , data               = content
+            , content_type       = mime_type
+            , bucket             = bucket_name
+            , storage_account_id = account_id
         )
 
         base         = settings.APP_BASE_URL.rstrip("/")
@@ -51,20 +57,21 @@ class FileService:
         download_url = f"{base}{api_prefix}/files/download/{path_code}"
 
         file_obj = FILE_OBJECT_MODEL(
-            path_code        = path_code
-            , title          = title or filename
-            , filename       = filename
-            , ext            = clean_ext
-            , mime_type      = mime_type
-            , size           = len(content)
-            , r2_bucket      = settings.R2_BUCKET_NAME
-            , r2_object_key  = object_key
-            , module         = module
-            , preview_url    = preview_url
-            , download_url   = download_url
-            , accessed_count = 0
-            , status_code    = STATUS_CODE_ENUM.ACTIVE.value
-            , created_by     = created_by
+            path_code            = path_code
+            , title              = title or filename
+            , filename           = filename
+            , ext                = clean_ext
+            , mime_type          = mime_type
+            , size               = len(content)
+            , r2_bucket          = bucket_name
+            , r2_object_key      = object_key
+            , storage_account_id = account_id
+            , module             = module
+            , preview_url        = preview_url
+            , download_url       = download_url
+            , accessed_count     = 0
+            , status_code        = STATUS_CODE_ENUM.ACTIVE.value
+            , created_by         = created_by
         )
         session.add(file_obj)
         session.flush()
@@ -114,8 +121,9 @@ class FileService:
         session.commit()
 
         data = R2ObjectService.get_object_bytes(
-            object_key = file_obj.r2_object_key
-            , bucket   = file_obj.r2_bucket
+            object_key           = file_obj.r2_object_key
+            , bucket             = file_obj.r2_bucket
+            , storage_account_id = file_obj.storage_account_id
         )
         full_name = (
             file_obj.filename
@@ -156,10 +164,11 @@ class FileService:
             else f"{file_obj.filename}{file_obj.ext}"
         )
         url = R2ObjectService.generate_presigned_url(
-            object_key    = file_obj.r2_object_key
-            , bucket      = file_obj.r2_bucket
-            , disposition = "inline" if inline else "attachment"
-            , filename    = full_name
+            object_key           = file_obj.r2_object_key
+            , bucket             = file_obj.r2_bucket
+            , disposition        = "inline" if inline else "attachment"
+            , filename           = full_name
+            , storage_account_id = file_obj.storage_account_id
         )
         logger.info(
             "FileService.get_presigned_url: generated"

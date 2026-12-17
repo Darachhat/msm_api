@@ -2,7 +2,7 @@ from datetime import date
 from typing   import List, Optional
 from uuid     import UUID
 
-from fastapi        import APIRouter, Depends, Query
+from fastapi        import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.deps.auth_deps     import get_current_user, require_permission
@@ -32,6 +32,10 @@ from app.schemas.setting_schema import (
     , ShiftCreate
     , ShiftSettingResponse
     , ShiftUpdate
+    , StorageAccountCreate
+    , StorageAccountResponse
+    , StorageAccountTestResult
+    , StorageAccountUpdate
     , UserCreateByAdmin
     , UserUpdateByAdmin
 )
@@ -547,3 +551,84 @@ def update_app_settings(
 ):
     res = SettingService.update_app_settings(session, payload, current_user.username)
     return IResponseBase(data = res, message = "Settings updated")
+
+
+# --- Cloudflare R2 Storage Accounts (base_data.storage_account) ---
+@router.get(
+    "/storage-accounts"
+    , response_model = IResponseBase[List[StorageAccountResponse]]
+    , summary        = "List Cloudflare R2 storage accounts"
+)
+def list_storage_accounts(
+    session        : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.READ)
+    )
+):
+    return IResponseBase(data = SettingService.list_storage_accounts(session))
+
+
+@router.post(
+    "/storage-accounts"
+    , response_model = IResponseBase[StorageAccountResponse]
+    , status_code    = status.HTTP_201_CREATED
+    , summary        = "Create a Cloudflare R2 storage account"
+)
+def create_storage_account(
+    payload        : StorageAccountCreate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.WRITE)
+    )
+):
+    row = SettingService.create_storage_account(session, payload, current_user.username)
+    return IResponseBase(data = row, message = "Storage account created")
+
+
+@router.put(
+    "/storage-accounts/{account_id}"
+    , response_model = IResponseBase[StorageAccountResponse]
+    , summary        = "Update a Cloudflare R2 storage account"
+)
+def update_storage_account(
+    account_id     : UUID
+    , payload      : StorageAccountUpdate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
+    )
+):
+    row = SettingService.update_storage_account(session, account_id, payload, current_user.username)
+    return IResponseBase(data = row, message = "Storage account updated")
+
+
+@router.delete(
+    "/storage-accounts/{account_id}"
+    , response_model = IResponseBase[dict]
+    , summary        = "Delete or deactivate a Cloudflare R2 storage account"
+)
+def delete_storage_account(
+    account_id     : UUID
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.DELETE)
+    )
+):
+    result = SettingService.delete_storage_account(session, account_id, current_user.username)
+    return IResponseBase(data = result, message = "Storage account updated")
+
+
+@router.post(
+    "/storage-accounts/{account_id}/test"
+    , response_model = IResponseBase[StorageAccountTestResult]
+    , summary        = "Test connection to a Cloudflare R2 storage account"
+)
+def test_storage_account(
+    account_id     : UUID
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
+    )
+):
+    result = SettingService.test_storage_account(session, account_id)
+    return IResponseBase(data = result, message = result.message)

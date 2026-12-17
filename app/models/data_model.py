@@ -319,8 +319,13 @@ class FILE_OBJECT_MODEL(Base):
     ext            : Mapped[str]           = mapped_column(String(20), nullable=False)
     mime_type      : Mapped[str]           = mapped_column(String(150), nullable=False)
     size           : Mapped[int]           = mapped_column(BigInteger, nullable=False, default=0)
-    r2_bucket      : Mapped[str]           = mapped_column(String(150), nullable=False)
-    r2_object_key  : Mapped[str]           = mapped_column(String(500), nullable=False)
+    r2_bucket          : Mapped[str]                 = mapped_column(String(150), nullable=False)
+    r2_object_key      : Mapped[str]                 = mapped_column(String(500), nullable=False)
+    storage_account_id : Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True)
+        , ForeignKey("base_data.storage_account.id", ondelete="SET NULL")
+        , nullable = True
+    )
     module         : Mapped[str]           = mapped_column(String(100), nullable=False, default="reports")
     preview_url    : Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     download_url   : Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
