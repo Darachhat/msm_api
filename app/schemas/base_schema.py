@@ -22,6 +22,8 @@ class Base(BaseModel):
 class IResponseBase(BaseModel, Generic[DataType]):
     trace_id : str                = Field(default_factory = get_ulid)
     status   : int                = 1
+    code     : Optional[str]      = None
+    level    : Optional[str]      = None
     message  : str                = "Success"
     data     : Optional[DataType] = None
     total    : Optional[int]      = None

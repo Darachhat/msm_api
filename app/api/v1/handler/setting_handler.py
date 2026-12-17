@@ -23,6 +23,9 @@ from app.schemas.setting_schema import (
     , PaymentMethodUpdate
     , ReportTypeResponse
     , ReportTypeUpdate
+    , ResponseMessageCreate
+    , ResponseMessageResponse
+    , ResponseMessageUpdate
     , RoleCreate
     , RolePermissionInput
     , RolePermissionResponse
@@ -644,3 +647,61 @@ def reset_system_asset(
 ):
     row = SettingService.reset_system_asset(session, code, current_user.username)
     return IResponseBase(data = row, message = "System asset reset to default")
+
+
+# --- Response Messages & Translations (base_data.response_message) ---
+@router.get(
+    "/response-messages"
+    , response_model = IResponseBase[List[ResponseMessageResponse]]
+    , summary        = "List DB-managed response codes and Khmer/English messages"
+)
+def list_response_messages(
+    search         : Optional[str] = Query(None)
+    , session      : Session       = Depends(getSession)
+    , current_user : USER_MODEL    = Depends(_require_super_admin)
+):
+    return IResponseBase(data = SettingService.list_response_messages(session, search = search))
+
+
+@router.post(
+    "/response-messages"
+    , response_model = IResponseBase[ResponseMessageResponse]
+    , status_code    = status.HTTP_201_CREATED
+    , summary        = "Create a response message translation"
+)
+def create_response_message(
+    payload        : ResponseMessageCreate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(_require_super_admin)
+):
+    row = SettingService.create_response_message(session, payload, current_user.username)
+    return IResponseBase(data = row, message = "Response message created")
+
+
+@router.put(
+    "/response-messages/{message_id}"
+    , response_model = IResponseBase[ResponseMessageResponse]
+    , summary        = "Update a response message translation"
+)
+def update_response_message(
+    message_id     : UUID
+    , payload      : ResponseMessageUpdate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(_require_super_admin)
+):
+    row = SettingService.update_response_message(session, message_id, payload, current_user.username)
+    return IResponseBase(data = row, message = "Response message updated")
+
+
+@router.delete(
+    "/response-messages/{message_id}"
+    , response_model = IResponseBase[dict]
+    , summary        = "Delete a response message translation"
+)
+def delete_response_message(
+    message_id     : UUID
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(_require_super_admin)
+):
+    result = SettingService.delete_response_message(session, message_id, current_user.username)
+    return IResponseBase(data = result, message = "Response message deleted")

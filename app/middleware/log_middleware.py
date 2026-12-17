@@ -13,8 +13,9 @@ from app.core.constants            import CONTENT_TYPE_JSON, utc_now_naive
 from app.core.enum                 import CHANNEL_ENUM, STATUS_CODE_ENUM, TRAFFIC_TYPE_ENUM
 from app.core.log                  import logger
 from app.core.system_log_utils     import SystemLogUtils
-from app.schemas.base_schema       import IResponseBase, get_ulid
-from app.schemas.system_log_schema import SYSTEM_LOG_DATA
+from app.schemas.base_schema             import IResponseBase, get_ulid
+from app.schemas.system_log_schema       import SYSTEM_LOG_DATA
+from app.services.response_message_service import ResponseMessageService
 
 
 def _parse_content_type(header_content_type: Optional[str]) -> Optional[str]:
@@ -228,12 +229,16 @@ class LogMiddleware:
             , f'- {type(exception).__name__}: {exception}'
             , f'traceback: {"".join(traceback.format_exception(exception))}'
         )
+        lang = ResponseMessageService.parse_lang(request.headers.get('accept-language'))
+        code, level, msg = ResponseMessageService.resolve_code('INTERNAL_ERROR', lang=lang, fallback='Internal server error')
         return JSONResponse(
             status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
             , content   = IResponseBase(
                 trace_id  = trace_id
                 , status  = 0
-                , message = 'Internal server error'
+                , code    = code
+                , level   = level
+                , message = msg
                 , data    = None
             ).model_dump()
             , headers   = {'X-Request-ID': trace_id}
@@ -245,12 +250,16 @@ class LogMiddleware:
         trace_id = getattr(request.state, 'request_id', None) or get_ulid()
         errors   = exception.errors()
         logger.warn(f'Validation error in {request.method} {request.url.path} - {errors}')
+        lang = ResponseMessageService.parse_lang(request.headers.get('accept-language'))
+        code, level, msg = ResponseMessageService.resolve_code('VALIDATION_ERROR', lang=lang, fallback='Validation error')
         return JSONResponse(
             status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
             , content   = IResponseBase(
                 trace_id  = trace_id
                 , status  = 0
-                , message = 'Validation error'
+                , code    = code
+                , level   = level
+                , message = msg
                 , data    = errors
             ).model_dump()
             , headers   = {'X-Request-ID': trace_id}
@@ -263,6 +272,13 @@ class LogMiddleware:
         log_method = logger.error if exception.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR else logger.warn
         log_method(f'HTTPException {exception.status_code} in {request.method} {request.url.path} - {exception.detail}')
 
+        lang = ResponseMessageService.parse_lang(request.headers.get('accept-language'))
+        code, level, msg = ResponseMessageService.resolve_error(
+            detail      = str(exception.detail)
+            , http_status = exception.status_code
+            , lang        = lang
+        )
+
         headers = dict(getattr(exception, 'headers', None) or {})
         headers.setdefault('X-Request-ID', trace_id)
         return JSONResponse(
@@ -270,7 +286,9 @@ class LogMiddleware:
             , content   = IResponseBase(
                 trace_id  = trace_id
                 , status  = 0
-                , message = str(exception.detail)
+                , code    = code
+                , level   = level
+                , message = msg
                 , data    = None
             ).model_dump()
             , headers   = headers

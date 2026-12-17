@@ -311,3 +311,37 @@ class PublicAssetItem(BaseModel):
     url         : str
     default_url : str
     is_custom   : bool = False
+
+
+class ResponseMessageResponse(BaseModel):
+    id            : UUID
+    code          : str
+    http_status   : int           = 200
+    level         : str           = "info"
+    message_km    : str
+    message_en    : str
+    match_pattern : Optional[str] = None
+    description   : Optional[str] = None
+    status_code   : str           = "ACTIVE"
+
+    model_config = ConfigDict(from_attributes = True)
+
+
+class ResponseMessageCreate(BaseModel):
+    code          : str           = Field(..., min_length = 2, max_length = 80, pattern = r"^[A-Z0-9_]+$")
+    http_status   : int           = Field(400, ge = 100, le = 599)
+    level         : str           = Field("error", pattern = r"^(success|error|warning|info)$")
+    message_km    : str           = Field(..., min_length = 1)
+    message_en    : str           = Field(..., min_length = 1)
+    match_pattern : Optional[str] = Field(None, max_length = 255)
+    description   : Optional[str] = None
+
+
+class ResponseMessageUpdate(BaseModel):
+    http_status   : Optional[int] = Field(None, ge = 100, le = 599)
+    level         : Optional[str] = Field(None, pattern = r"^(success|error|warning|info)$")
+    message_km    : Optional[str] = Field(None, min_length = 1)
+    message_en    : Optional[str] = Field(None, min_length = 1)
+    match_pattern : Optional[str] = Field(None, max_length = 255)
+    description   : Optional[str] = None
+    status_code   : Optional[str] = None

@@ -17,6 +17,7 @@ from app.models.base_data_model import (
     , DOCTOR_MODEL
     , PAYMENT_METHOD_MODEL
     , REPORT_TYPE_MODEL
+    , RESPONSE_MESSAGE_MODEL
     , ROLE_MODEL
     , SHIFT_MODEL
     , STORAGE_ACCOUNT_MODEL
@@ -35,6 +36,9 @@ from app.schemas.setting_schema import (
     , PaymentMethodSettingResponse
     , PaymentMethodUpdate
     , PublicAssetItem
+    , ResponseMessageCreate
+    , ResponseMessageResponse
+    , ResponseMessageUpdate
     , RoleCreate
     , RolePermissionResponse
     , RoleResponse
@@ -51,8 +55,9 @@ from app.schemas.setting_schema import (
     , UserUpdateByAdmin
 )
 from app.services.file_service       import FileService
-from app.services.permission_service import PermissionService
-from app.services.r2_object_service  import R2ObjectService
+from app.services.permission_service       import PermissionService
+from app.services.r2_object_service        import R2ObjectService
+from app.services.response_message_service import ResponseMessageService
 
 
 def _generate_role_code(name: str) -> str:
@@ -1484,6 +1489,100 @@ class SettingService:
         user.updated_by       = user.username
         user.updated_datetime = utc_now_naive()
         session.commit()
+
+
+    # --- Response Messages (base_data.response_message) ---
+    @staticmethod
+    def list_response_messages(session: Session, search: Optional[str] = None) -> List[ResponseMessageResponse]:
+        query = (
+            session.query(RESPONSE_MESSAGE_MODEL)
+            .filter(
+                RESPONSE_MESSAGE_MODEL.deleted_datetime.is_(None)
+                , RESPONSE_MESSAGE_MODEL.status_code != STATUS_CODE_ENUM.DELETED.value
+            )
+        )
+        if search:
+            pat = f"%{search.strip()}%"
+            query = query.filter(
+                RESPONSE_MESSAGE_MODEL.code.ilike(pat)
+                | RESPONSE_MESSAGE_MODEL.message_km.ilike(pat)
+                | RESPONSE_MESSAGE_MODEL.message_en.ilike(pat)
+            )
+        rows = query.order_by(RESPONSE_MESSAGE_MODEL.http_status.asc(), RESPONSE_MESSAGE_MODEL.code.asc()).all()
+        return [ResponseMessageResponse.model_validate(r) for r in rows]
+
+    @staticmethod
+    def create_response_message(session: Session, payload: ResponseMessageCreate, username: str) -> ResponseMessageResponse:
+        code = payload.code.strip().upper()
+        dup = session.query(RESPONSE_MESSAGE_MODEL).filter(RESPONSE_MESSAGE_MODEL.code == code).first()
+        if dup:
+            raise HTTPException(status_code = status.HTTP_409_CONFLICT, detail = "Response message code already exists.")
+        row = RESPONSE_MESSAGE_MODEL(
+            code            = code
+            , http_status   = payload.http_status
+            , level         = payload.level
+            , message_km    = payload.message_km.strip()
+            , message_en    = payload.message_en.strip()
+            , match_pattern = (payload.match_pattern or "").strip() or None
+            , description   = (payload.description or "").strip() or None
+            , status_code   = STATUS_CODE_ENUM.ACTIVE.value
+            , created_by    = username
+        )
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        ResponseMessageService.invalidate_cache()
+        return ResponseMessageResponse.model_validate(row)
+
+    @staticmethod
+    def update_response_message(
+        session      : Session
+        , message_id : UUID
+        , payload    : ResponseMessageUpdate
+        , username   : str
+    ) -> ResponseMessageResponse:
+        row = (
+            session.query(RESPONSE_MESSAGE_MODEL)
+            .filter(
+                RESPONSE_MESSAGE_MODEL.id == message_id
+                , RESPONSE_MESSAGE_MODEL.deleted_datetime.is_(None)
+            )
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "Response message not found.")
+        data = payload.model_dump(exclude_unset = True)
+        for field, value in data.items():
+            if isinstance(value, str):
+                value = value.strip() or None if field in ("match_pattern", "description") else value.strip()
+            if field == "status_code" and value not in (STATUS_CODE_ENUM.ACTIVE.value, STATUS_CODE_ENUM.INACTIVE.value):
+                continue
+            setattr(row, field, value)
+        row.updated_by       = username
+        row.updated_datetime = utc_now_naive()
+        session.commit()
+        session.refresh(row)
+        ResponseMessageService.invalidate_cache()
+        return ResponseMessageResponse.model_validate(row)
+
+    @staticmethod
+    def delete_response_message(session: Session, message_id: UUID, username: str) -> dict:
+        row = (
+            session.query(RESPONSE_MESSAGE_MODEL)
+            .filter(
+                RESPONSE_MESSAGE_MODEL.id == message_id
+                , RESPONSE_MESSAGE_MODEL.deleted_datetime.is_(None)
+            )
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "Response message not found.")
+        row.status_code      = STATUS_CODE_ENUM.DELETED.value
+        row.deleted_by       = username
+        row.deleted_datetime = utc_now_naive()
+        session.commit()
+        ResponseMessageService.invalidate_cache()
+        return {"id": str(row.id), "deleted": True}
         return cls._preview_url_for_file(file_obj)
 
     @staticmethod
@@ -1495,3 +1594,97 @@ class SettingService:
         user.updated_by       = user.username
         user.updated_datetime = utc_now_naive()
         session.commit()
+
+
+    # --- Response Messages (base_data.response_message) ---
+    @staticmethod
+    def list_response_messages(session: Session, search: Optional[str] = None) -> List[ResponseMessageResponse]:
+        query = (
+            session.query(RESPONSE_MESSAGE_MODEL)
+            .filter(
+                RESPONSE_MESSAGE_MODEL.deleted_datetime.is_(None)
+                , RESPONSE_MESSAGE_MODEL.status_code != STATUS_CODE_ENUM.DELETED.value
+            )
+        )
+        if search:
+            pat = f"%{search.strip()}%"
+            query = query.filter(
+                RESPONSE_MESSAGE_MODEL.code.ilike(pat)
+                | RESPONSE_MESSAGE_MODEL.message_km.ilike(pat)
+                | RESPONSE_MESSAGE_MODEL.message_en.ilike(pat)
+            )
+        rows = query.order_by(RESPONSE_MESSAGE_MODEL.http_status.asc(), RESPONSE_MESSAGE_MODEL.code.asc()).all()
+        return [ResponseMessageResponse.model_validate(r) for r in rows]
+
+    @staticmethod
+    def create_response_message(session: Session, payload: ResponseMessageCreate, username: str) -> ResponseMessageResponse:
+        code = payload.code.strip().upper()
+        dup = session.query(RESPONSE_MESSAGE_MODEL).filter(RESPONSE_MESSAGE_MODEL.code == code).first()
+        if dup:
+            raise HTTPException(status_code = status.HTTP_409_CONFLICT, detail = "Response message code already exists.")
+        row = RESPONSE_MESSAGE_MODEL(
+            code            = code
+            , http_status   = payload.http_status
+            , level         = payload.level
+            , message_km    = payload.message_km.strip()
+            , message_en    = payload.message_en.strip()
+            , match_pattern = (payload.match_pattern or "").strip() or None
+            , description   = (payload.description or "").strip() or None
+            , status_code   = STATUS_CODE_ENUM.ACTIVE.value
+            , created_by    = username
+        )
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        ResponseMessageService.invalidate_cache()
+        return ResponseMessageResponse.model_validate(row)
+
+    @staticmethod
+    def update_response_message(
+        session      : Session
+        , message_id : UUID
+        , payload    : ResponseMessageUpdate
+        , username   : str
+    ) -> ResponseMessageResponse:
+        row = (
+            session.query(RESPONSE_MESSAGE_MODEL)
+            .filter(
+                RESPONSE_MESSAGE_MODEL.id == message_id
+                , RESPONSE_MESSAGE_MODEL.deleted_datetime.is_(None)
+            )
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "Response message not found.")
+        data = payload.model_dump(exclude_unset = True)
+        for field, value in data.items():
+            if isinstance(value, str):
+                value = value.strip() or None if field in ("match_pattern", "description") else value.strip()
+            if field == "status_code" and value not in (STATUS_CODE_ENUM.ACTIVE.value, STATUS_CODE_ENUM.INACTIVE.value):
+                continue
+            setattr(row, field, value)
+        row.updated_by       = username
+        row.updated_datetime = utc_now_naive()
+        session.commit()
+        session.refresh(row)
+        ResponseMessageService.invalidate_cache()
+        return ResponseMessageResponse.model_validate(row)
+
+    @staticmethod
+    def delete_response_message(session: Session, message_id: UUID, username: str) -> dict:
+        row = (
+            session.query(RESPONSE_MESSAGE_MODEL)
+            .filter(
+                RESPONSE_MESSAGE_MODEL.id == message_id
+                , RESPONSE_MESSAGE_MODEL.deleted_datetime.is_(None)
+            )
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "Response message not found.")
+        row.status_code      = STATUS_CODE_ENUM.DELETED.value
+        row.deleted_by       = username
+        row.deleted_datetime = utc_now_naive()
+        session.commit()
+        ResponseMessageService.invalidate_cache()
+        return {"id": str(row.id), "deleted": True}

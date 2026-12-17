@@ -332,3 +332,19 @@ class SYSTEM_ASSET_MODEL(Base):
     )
     default_url    : Mapped[str]                 = mapped_column(String(255), nullable=False)
     record_order   : Mapped[int]                 = mapped_column(SmallInteger, nullable=False, default=0)
+
+
+class RESPONSE_MESSAGE_MODEL(Base):
+    """base_data.response_message — DB-managed response codes and Khmer/English translations."""
+
+    __tablename__  = "response_message"
+    __table_args__ = {"schema": "base_data"}
+
+    id            : Mapped[uuid.UUID]     = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    code          : Mapped[str]           = mapped_column(String(80), nullable=False, unique=True)
+    http_status   : Mapped[int]           = mapped_column(SmallInteger, nullable=False, default=200)
+    level         : Mapped[str]           = mapped_column(String(20), nullable=False, default="info")
+    message_km    : Mapped[str]           = mapped_column(Text, nullable=False)
+    message_en    : Mapped[str]           = mapped_column(Text, nullable=False)
+    match_pattern : Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    description   : Mapped[Optional[str]] = mapped_column(Text, nullable=True)
