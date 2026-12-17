@@ -7,13 +7,14 @@ from fastapi        import HTTPException, status
 from sqlalchemy     import or_
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.constants         import to_naive_utc, utc_now_naive
+from app.core.constants         import to_naive_utc, utc_now_naive, utc_to_phnom_penh_date
 from app.core.enum              import STATUS_CODE_ENUM
 from app.core.log               import logger
 from app.models.base_data_model import MEDICINE_MODEL
 from app.models.data_model      import (
     PATIENT_DISPENSING_ITEM_MODEL
     , STOCK_BATCH_MODEL
+    , STOCK_BORROW_MODEL
     , STOCK_LEDGER_MODEL
     , STOCK_MOVEMENT_MODEL
     , USER_MODEL
@@ -33,6 +34,17 @@ from app.services.medicine_tab_util    import apply_tabs
 from app.services.notification_service import NotificationService
 
 _WRITEOFF_TYPES = frozenset({"EXPIRED", "DAMAGED", "ADJUSTMENT"})
+_STOCK_SCOPES   = frozenset({"DAILY", "WEEKLY"})
+
+
+def _normalize_scope(scope: Optional[str]) -> str:
+    s = (scope or "DAILY").strip().upper()
+    if s not in _STOCK_SCOPES:
+        raise HTTPException(
+            status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+            , detail    = f"Invalid stock_scope '{scope}'. Must be DAILY or WEEKLY."
+        )
+    return s
 
 
 class StockService:
@@ -208,6 +220,7 @@ class StockService:
             id                 = b.id
             , department_code  = b.department_code
             , medicine_id      = b.medicine_id
+            , stock_scope      = getattr(b, "stock_scope", None) or "DAILY"
             , medicine_code    = b.medicine.code if b.medicine else None
             , medicine_name    = b.medicine.name if b.medicine else None
             , form_code        = b.medicine.form_code if b.medicine else None
@@ -227,9 +240,182 @@ class StockService:
         )
 
 
+    @classmethod
+    def _deduct_weekly_for_daily_transfer(
+        cls
+        , session         : Session
+        , department_code : str
+        , med             : MEDICINE_MODEL
+        , quantity        : Decimal
+        , transfer_date   : date
+        , daily_batch_id  : UUID
+        , username        : str
+        , source          : Optional[str] = None
+    ) -> Tuple[Decimal, Decimal]:
+        """Deduct quantity FEFO from WEEKLY stock (Big Stock) when adding into DAILY stock.
+        Any shortfall when Weekly stock is 0 or insufficient is recorded in data.stock_borrow."""
+        if quantity <= 0:
+            return Decimal("0"), Decimal("0")
+        today = date.today()
+        weekly_batches = (
+            session.query(STOCK_BATCH_MODEL)
+            .filter(
+                STOCK_BATCH_MODEL.department_code == department_code
+                , STOCK_BATCH_MODEL.medicine_id == med.id
+                , STOCK_BATCH_MODEL.stock_scope == "WEEKLY"
+                , STOCK_BATCH_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , STOCK_BATCH_MODEL.deleted_datetime.is_(None)
+                , STOCK_BATCH_MODEL.remaining_qty > 0
+                , or_(
+                    STOCK_BATCH_MODEL.expire_date.is_(None)
+                    , STOCK_BATCH_MODEL.expire_date >= today
+                )
+            )
+            .order_by(
+                STOCK_BATCH_MODEL.expire_date.asc().nullslast()
+                , STOCK_BATCH_MODEL.input_date.asc()
+                , STOCK_BATCH_MODEL.created_datetime.asc()
+            )
+            .with_for_update()
+            .all()
+        )
+
+        rem = quantity
+        now_utc = utc_now_naive()
+        mv_dt = to_naive_utc(transfer_date) or now_utc
+        tag = f"DAILY_BATCH:{daily_batch_id}"
+        for wb in weekly_batches:
+            if rem <= 0:
+                break
+            take = min(wb.remaining_qty or Decimal("0"), rem)
+            if take <= 0:
+                continue
+            wb.remaining_qty    = (wb.remaining_qty or Decimal("0")) - take
+            wb.updated_by       = username
+            wb.updated_datetime = now_utc
+            session.add(
+                STOCK_MOVEMENT_MODEL(
+                    department_code = department_code
+                    , medicine_id   = med.id
+                    , batch_id      = wb.id
+                    , stock_scope   = "WEEKLY"
+                    , movement_type = "TRANSFER_OUT"
+                    , movement_date = mv_dt
+                    , quantity      = take
+                    , note          = tag
+                    , created_by    = username
+                )
+            )
+            rem -= take
+
+        if rem > 0:
+            session.add(
+                STOCK_BORROW_MODEL(
+                    department_code      = department_code
+                    , medicine_id        = med.id
+                    , dispensing_item_id = None
+                    , borrowed_from      = source
+                    , quantity           = rem
+                    , borrow_date        = mv_dt
+                    , note               = tag
+                    , created_by         = username
+                )
+            )
+
+        return quantity - rem, rem
+
+
     @staticmethod
+    def _restore_weekly_from_daily_transfer(
+        session          : Session
+        , daily_batch_id : UUID
+        , restore_qty    : Decimal
+        , username       : str
+    ) -> None:
+        """Reduce linked borrows first, then return remaining stock to WEEKLY batches when a DAILY batch is decreased or deleted."""
+        if restore_qty <= 0:
+            return
+        tag = f"DAILY_BATCH:{daily_batch_id}"
+        now_utc = utc_now_naive()
+        rem = restore_qty
+
+        # 1. Reduce / delete any linked borrow rows first
+        borrows = (
+            session.query(STOCK_BORROW_MODEL)
+            .filter(
+                STOCK_BORROW_MODEL.note == tag
+                , STOCK_BORROW_MODEL.deleted_datetime.is_(None)
+            )
+            .order_by(STOCK_BORROW_MODEL.created_datetime.desc())
+            .with_for_update()
+            .all()
+        )
+        for sb in borrows:
+            if rem <= 0:
+                break
+            sb_qty = sb.quantity or Decimal("0")
+            give_back = min(sb_qty, rem)
+            if give_back <= 0:
+                continue
+            if give_back >= sb_qty:
+                sb.status_code      = STATUS_CODE_ENUM.DELETED.value
+                sb.deleted_by       = username
+                sb.deleted_datetime = now_utc
+            else:
+                sb.quantity         = sb_qty - give_back
+                sb.updated_by       = username
+                sb.updated_datetime = now_utc
+            rem -= give_back
+
+        if rem <= 0:
+            return
+
+        # 2. Return any remaining quantity back to linked WEEKLY batches
+        transfers = (
+            session.query(STOCK_MOVEMENT_MODEL)
+            .filter(
+                STOCK_MOVEMENT_MODEL.stock_scope == "WEEKLY"
+                , STOCK_MOVEMENT_MODEL.movement_type == "TRANSFER_OUT"
+                , STOCK_MOVEMENT_MODEL.note == tag
+                , STOCK_MOVEMENT_MODEL.deleted_datetime.is_(None)
+            )
+            .order_by(STOCK_MOVEMENT_MODEL.created_datetime.desc())
+            .with_for_update()
+            .all()
+        )
+        for mv in transfers:
+            if rem <= 0:
+                break
+            mv_qty = mv.quantity or Decimal("0")
+            give_back = min(mv_qty, rem)
+            if give_back <= 0:
+                continue
+            if mv.batch_id:
+                wb = (
+                    session.query(STOCK_BATCH_MODEL)
+                    .filter(STOCK_BATCH_MODEL.id == mv.batch_id)
+                    .with_for_update()
+                    .first()
+                )
+                if wb:
+                    wb.remaining_qty    = (wb.remaining_qty or Decimal("0")) + give_back
+                    wb.updated_by       = username
+                    wb.updated_datetime = now_utc
+            if give_back >= mv_qty:
+                mv.status_code      = STATUS_CODE_ENUM.DELETED.value
+                mv.deleted_by       = username
+                mv.deleted_datetime = now_utc
+            else:
+                mv.quantity         = mv_qty - give_back
+                mv.updated_by       = username
+                mv.updated_datetime = now_utc
+            rem -= give_back
+
+
+    @classmethod
     def _add_batch_record(
-        session           : Session
+        cls
+        , session         : Session
         , department_code : str
         , med             : MEDICINE_MODEL
         , total_qty       : Decimal
@@ -239,16 +425,21 @@ class StockService:
         , source          : Optional[str]
         , note            : Optional[str]
         , username        : str
+        , stock_scope     : str  = "DAILY"
+        , is_borrowed     : bool = False
     ) -> STOCK_BATCH_MODEL:
+        scope   = _normalize_scope(stock_scope)
         in_date = input_date or date.today()
         if expire_date is not None and expire_date <= in_date:
             raise HTTPException(
-                status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
                 , detail    = "Expiry date must be after the input date."
             )
+
         batch = STOCK_BATCH_MODEL(
             department_code = department_code
             , medicine_id   = med.id
+            , stock_scope   = scope
             , batch_no      = batch_no
             , source        = source
             , total_qty     = total_qty
@@ -261,11 +452,39 @@ class StockService:
         session.add(batch)
         session.flush()
 
+        # Explicit borrow logs full qty in stock_borrow without deducting Weekly stock;
+        # otherwise adding DAILY stock takes from Weekly stock first and logs any shortfall as borrowed.
+        if is_borrowed:
+            session.add(
+                STOCK_BORROW_MODEL(
+                    department_code      = department_code
+                    , medicine_id        = med.id
+                    , dispensing_item_id = None
+                    , borrowed_from      = source
+                    , quantity           = total_qty
+                    , borrow_date        = to_naive_utc(in_date) or utc_now_naive()
+                    , note               = f"DAILY_BATCH:{batch.id}"
+                    , created_by         = username
+                )
+            )
+        elif scope == "DAILY":
+            cls._deduct_weekly_for_daily_transfer(
+                session           = session
+                , department_code = department_code
+                , med             = med
+                , quantity        = total_qty
+                , transfer_date   = in_date
+                , daily_batch_id  = batch.id
+                , username        = username
+                , source          = source
+            )
+
         session.add(
             STOCK_MOVEMENT_MODEL(
                 department_code = department_code
                 , medicine_id   = med.id
                 , batch_id      = batch.id
+                , stock_scope   = scope
                 , movement_type = "IN"
                 , movement_date = to_naive_utc(in_date) or utc_now_naive()
                 , quantity      = total_qty
@@ -274,33 +493,34 @@ class StockService:
             )
         )
 
-        # Also reflect added_qty in daily stock_ledger
-        ledger = (
-            session.query(STOCK_LEDGER_MODEL)
-            .filter(
-                STOCK_LEDGER_MODEL.stock_date == in_date
-                , STOCK_LEDGER_MODEL.department_code == department_code
-                , STOCK_LEDGER_MODEL.medicine_id == med.id
+        # Reflect added_qty in daily stock_ledger for DAILY stock
+        if scope == "DAILY":
+            ledger = (
+                session.query(STOCK_LEDGER_MODEL)
+                .filter(
+                    STOCK_LEDGER_MODEL.stock_date == in_date
+                    , STOCK_LEDGER_MODEL.department_code == department_code
+                    , STOCK_LEDGER_MODEL.medicine_id == med.id
+                )
+                .first()
             )
-            .first()
-        )
-        if not ledger:
-            ledger = STOCK_LEDGER_MODEL(
-                stock_date        = in_date
-                , department_code = department_code
-                , medicine_id     = med.id
-                , opening_qty     = Decimal("0")
-                , added_qty       = total_qty
-                , used_qty        = Decimal("0")
-                , remaining_qty   = total_qty
-                , created_by      = username
-            )
-            session.add(ledger)
-        else:
-            ledger.added_qty        = (ledger.added_qty or Decimal("0")) + total_qty
-            ledger.remaining_qty    = (ledger.opening_qty or Decimal("0")) + ledger.added_qty - (ledger.used_qty or Decimal("0"))
-            ledger.updated_by       = username
-            ledger.updated_datetime = utc_now_naive()
+            if not ledger:
+                ledger = STOCK_LEDGER_MODEL(
+                    stock_date        = in_date
+                    , department_code = department_code
+                    , medicine_id     = med.id
+                    , opening_qty     = Decimal("0")
+                    , added_qty       = total_qty
+                    , used_qty        = Decimal("0")
+                    , remaining_qty   = total_qty
+                    , created_by      = username
+                )
+                session.add(ledger)
+            else:
+                ledger.added_qty        = (ledger.added_qty or Decimal("0")) + total_qty
+                ledger.remaining_qty    = (ledger.opening_qty or Decimal("0")) + ledger.added_qty - (ledger.used_qty or Decimal("0"))
+                ledger.updated_by       = username
+                ledger.updated_datetime = utc_now_naive()
 
         batch.medicine = med
         return batch
@@ -340,6 +560,8 @@ class StockService:
             , source          = payload.source
             , note            = payload.note
             , username        = username
+            , stock_scope     = payload.stock_scope
+            , is_borrowed     = bool(payload.is_borrowed)
         )
         NotificationService.log(
             session
@@ -397,6 +619,8 @@ class StockService:
                 , source          = item.source
                 , note            = item.note
                 , username        = username
+                , stock_scope     = item.stock_scope or payload.stock_scope
+                , is_borrowed     = bool(payload.is_borrowed if item.is_borrowed is None else item.is_borrowed)
             )
             created.append(batch)
 
@@ -467,6 +691,24 @@ class StockService:
                     status_code = status.HTTP_400_BAD_REQUEST
                     , detail    = "New total quantity cannot be less than the quantity already used or written off."
                 )
+            if delta < 0:
+                cls._restore_weekly_from_daily_transfer(
+                    session          = session
+                    , daily_batch_id = batch.id
+                    , restore_qty    = -delta
+                    , username       = username
+                )
+            elif delta > 0 and (batch.stock_scope or "DAILY") == "DAILY" and batch.medicine:
+                cls._deduct_weekly_for_daily_transfer(
+                    session           = session
+                    , department_code = batch.department_code
+                    , med             = batch.medicine
+                    , quantity        = delta
+                    , transfer_date   = new_in or date.today()
+                    , daily_batch_id  = batch.id
+                    , username        = username
+                    , source          = updates.get("source", batch.source)
+                )
             batch.total_qty     = updates["total_qty"]
             batch.remaining_qty = new_rem
 
@@ -536,6 +778,12 @@ class StockService:
             )
 
         now_utc                = utc_now_naive()
+        cls._restore_weekly_from_daily_transfer(
+            session          = session
+            , daily_batch_id = batch.id
+            , restore_qty    = batch.total_qty or Decimal("0")
+            , username       = username
+        )
         batch.status_code      = STATUS_CODE_ENUM.DELETED.value
         batch.deleted_by       = username
         batch.deleted_datetime = now_utc
@@ -606,6 +854,7 @@ class StockService:
             department_code = batch.department_code
             , medicine_id   = batch.medicine_id
             , batch_id      = batch.id
+            , stock_scope   = getattr(batch, "stock_scope", None) or "DAILY"
             , movement_type = mv_type
             , movement_date = to_naive_utc(payload.movement_date) or utc_now_naive()
             , quantity      = payload.quantity
@@ -623,6 +872,7 @@ class StockService:
             , batch_id         = mv.batch_id
             , batch_no         = batch.batch_no
             , batch_source     = batch.source
+            , stock_scope      = mv.stock_scope
             , movement_type    = mv.movement_type
             , movement_date    = mv.movement_date
             , quantity         = mv.quantity
@@ -676,6 +926,7 @@ class StockService:
         , session         : Session
         , medicine_id     : Optional[UUID] = None
         , department_code : Optional[str]  = None
+        , stock_scope     : Optional[str]  = None
         , limit           : int            = 100
     ) -> List[StockMovementResponse]:
         query = (
@@ -693,6 +944,8 @@ class StockService:
             query = query.filter(STOCK_MOVEMENT_MODEL.medicine_id == medicine_id)
         if department_code:
             query = query.filter(STOCK_MOVEMENT_MODEL.department_code == department_code)
+        if stock_scope:
+            query = query.filter(STOCK_MOVEMENT_MODEL.stock_scope == _normalize_scope(stock_scope))
 
         rows = (
             query.order_by(
@@ -717,6 +970,7 @@ class StockService:
                     , batch_no         = r.batch.batch_no if r.batch else None
                     , batch_source     = r.batch.source if r.batch else None
                     , patient_name     = p_name
+                    , stock_scope      = getattr(r, "stock_scope", None) or "DAILY"
                     , movement_type    = r.movement_type
                     , movement_date    = r.movement_date
                     , quantity         = r.quantity
@@ -737,6 +991,7 @@ class StockService:
         , medicine_id          : Optional[UUID] = None
         , availability         : Optional[str]  = None  # AVAILABLE | EXPIRING | EXPIRED
         , department_code      : Optional[str]  = None
+        , stock_scope          : Optional[str]  = None
         , expiring_within_days : Optional[int]  = None
         , limit                : int            = 100
         , offset               : int            = 0
@@ -753,6 +1008,8 @@ class StockService:
         )
         if department_code:
             query = query.filter(STOCK_BATCH_MODEL.department_code == department_code)
+        if stock_scope:
+            query = query.filter(STOCK_BATCH_MODEL.stock_scope == _normalize_scope(stock_scope))
         if medicine_id:
             query = query.filter(STOCK_BATCH_MODEL.medicine_id == medicine_id)
         if tab:

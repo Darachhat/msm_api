@@ -49,15 +49,18 @@ class MedicineService:
         session           : Session
         , medicine_ids    : List[UUID]
         , department_code : Optional[str] = None
+        , stock_scope     : str           = "DAILY"
         , warn_days       : int           = 90
     ) -> Dict[UUID, MedicineStockSummary]:
         if not medicine_ids:
             return {}
         today  = date.today()
         cutoff = today + timedelta(days = warn_days)
+        scope  = "WEEKLY" if (stock_scope or "").strip().upper() == "WEEKLY" else "DAILY"
 
         batch_q = session.query(STOCK_BATCH_MODEL).filter(
             STOCK_BATCH_MODEL.medicine_id.in_(medicine_ids)
+            , STOCK_BATCH_MODEL.stock_scope == scope
             , STOCK_BATCH_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
             , STOCK_BATCH_MODEL.deleted_datetime.is_(None)
             , STOCK_BATCH_MODEL.remaining_qty > 0
@@ -146,6 +149,7 @@ class MedicineService:
         , status_code     : Optional[str]  = "ACTIVE"
         , search          : Optional[str]  = None
         , with_stock      : bool           = False
+        , stock_scope     : Optional[str]  = "DAILY"
         , department_code : Optional[str]  = None
         , limit           : int            = 100
         , offset          : int            = 0
@@ -189,10 +193,12 @@ class MedicineService:
 
         stock_map: Dict[UUID, MedicineStockSummary] = {}
         if with_stock:
+            scope = "WEEKLY" if (stock_scope or "").strip().upper() == "WEEKLY" else "DAILY"
             stock_map = cls._compute_stock_map(
                 session           = session
                 , medicine_ids    = [m.id for m in rows]
                 , department_code = department_code
+                , stock_scope     = scope
             )
 
         return [

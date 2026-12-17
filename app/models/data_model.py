@@ -222,6 +222,7 @@ class STOCK_BATCH_MODEL(Base):
     id              : Mapped[uuid.UUID]      = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     department_code : Mapped[str]            = mapped_column(String(50), ForeignKey("base_data.department.code"), nullable=False)
     medicine_id     : Mapped[uuid.UUID]      = mapped_column(UUID(as_uuid=True), ForeignKey("base_data.medicine.id"), nullable=False)
+    stock_scope     : Mapped[str]            = mapped_column(String(20), nullable=False, default="DAILY", index=True)  # DAILY | WEEKLY
     batch_no        : Mapped[Optional[str]]  = mapped_column(String(100), nullable=True)
     source          : Mapped[Optional[str]]  = mapped_column(String(255), nullable=True)
     total_qty       : Mapped[Decimal]        = mapped_column(Numeric(12, 2), nullable=False, default=0)
@@ -260,6 +261,7 @@ class STOCK_MOVEMENT_MODEL(Base):
         , ForeignKey("data.patient_dispensing_item.id", ondelete="SET NULL")
         , nullable = True
     )
+    stock_scope        : Mapped[str]                 = mapped_column(String(20), nullable=False, default="DAILY", index=True)  # DAILY | WEEKLY
     movement_type      : Mapped[str]                 = mapped_column(String(20), nullable=False)  # IN | USAGE | EXPIRED | DAMAGED | ADJUSTMENT
     movement_date      : Mapped[datetime]            = mapped_column(DateTime, nullable=False, default=utc_now_naive, index=True)
     quantity           : Mapped[Decimal]             = mapped_column(Numeric(12, 2), nullable=False, default=0)

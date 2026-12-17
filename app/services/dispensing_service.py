@@ -134,7 +134,7 @@ class DispensingService:
 
 
     @staticmethod
-    def _deduct_fefo(
+    def _deduct_fefo_scope(
         session              : Session
         , department_code    : str
         , med                : MEDICINE_MODEL
@@ -143,16 +143,17 @@ class DispensingService:
         , dispensing_item_id : UUID
         , note               : Optional[str]
         , username           : str
+        , stock_scope        : str
+        , record_borrow      : bool
     ) -> Decimal:
-        """Deduct quantity from usable batches ordered by earliest expire_date first (FEFO).
-        Any remaining quantity when stock is insufficient is recorded in data.stock_borrow.
-        Returns the quantity deducted from department stock batches."""
+        """Deduct quantity from usable batches in one stock pool (DAILY or WEEKLY) using FEFO."""
         today   = date.today()
         batches = (
             session.query(STOCK_BATCH_MODEL)
             .filter(
                 STOCK_BATCH_MODEL.medicine_id == med.id
                 , STOCK_BATCH_MODEL.department_code == department_code
+                , STOCK_BATCH_MODEL.stock_scope == stock_scope
                 , STOCK_BATCH_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
                 , STOCK_BATCH_MODEL.deleted_datetime.is_(None)
                 , STOCK_BATCH_MODEL.remaining_qty > 0
@@ -187,6 +188,7 @@ class DispensingService:
                     , medicine_id        = med.id
                     , batch_id           = b.id
                     , dispensing_item_id = dispensing_item_id
+                    , stock_scope        = stock_scope
                     , movement_type      = "USAGE"
                     , movement_date      = dispense_date
                     , quantity           = take
@@ -196,7 +198,7 @@ class DispensingService:
             )
             remaining_to_deduct -= take
 
-        if remaining_to_deduct > 0:
+        if record_borrow and remaining_to_deduct > 0:
             session.add(
                 STOCK_BORROW_MODEL(
                     department_code      = department_code
@@ -210,6 +212,35 @@ class DispensingService:
             )
 
         return quantity - remaining_to_deduct
+
+
+    @classmethod
+    def _deduct_fefo(
+        cls
+        , session            : Session
+        , department_code    : str
+        , med                : MEDICINE_MODEL
+        , quantity           : Decimal
+        , dispense_date      : datetime
+        , dispensing_item_id : UUID
+        , note               : Optional[str]
+        , username           : str
+    ) -> Decimal:
+        """Deduct quantity from Daily Stock (small stock) via FEFO.
+        Weekly Stock (big stock) was already deducted when stock was transferred into Daily Stock.
+        Any DAILY shortfall is recorded in data.stock_borrow."""
+        return cls._deduct_fefo_scope(
+            session              = session
+            , department_code    = department_code
+            , med                = med
+            , quantity           = quantity
+            , dispense_date      = dispense_date
+            , dispensing_item_id = dispensing_item_id
+            , note               = note
+            , username           = username
+            , stock_scope        = "DAILY"
+            , record_borrow      = True
+        )
 
 
     @staticmethod
@@ -468,7 +499,7 @@ class DispensingService:
         , offset          : int            = 0
         , day_start_time  : Optional[str]  = None
     ) -> Tuple[List[DispensingLineResponse], int]:
-        effective_day_start = day_start_time or cls._day_start_time(session, "USAGE_LIST")
+        effective_day_start = day_start_time or "00:00"
         query = (
             session.query(PATIENT_DISPENSING_ITEM_MODEL)
             .join(
@@ -561,7 +592,8 @@ class DispensingService:
         restored_stock = Decimal("0")
         for mv in movements:
             if mv.batch_id:
-                restored_stock += mv.quantity or Decimal("0")
+                if (mv.stock_scope or "DAILY") == "DAILY":
+                    restored_stock += mv.quantity or Decimal("0")
                 batch = (
                     session.query(STOCK_BATCH_MODEL)
                     .filter(STOCK_BATCH_MODEL.id == mv.batch_id)
@@ -700,7 +732,8 @@ class DispensingService:
             old_stock_used = Decimal("0")
             for mv in old_movements:
                 if mv.batch_id:
-                    old_stock_used += mv.quantity or Decimal("0")
+                    if (mv.stock_scope or "DAILY") == "DAILY":
+                        old_stock_used += mv.quantity or Decimal("0")
                     batch = (
                         session.query(STOCK_BATCH_MODEL)
                         .filter(STOCK_BATCH_MODEL.id == mv.batch_id)
@@ -813,10 +846,11 @@ class DispensingService:
 
                 restored_stock = Decimal("0")
                 if to_restore > 0:
-                    movements  = (
+                    daily_movements = (
                         session.query(STOCK_MOVEMENT_MODEL)
                         .filter(
                             STOCK_MOVEMENT_MODEL.dispensing_item_id == item.id
+                            , STOCK_MOVEMENT_MODEL.stock_scope == "DAILY"
                             , STOCK_MOVEMENT_MODEL.movement_type == "USAGE"
                             , STOCK_MOVEMENT_MODEL.deleted_datetime.is_(None)
                         )
@@ -824,7 +858,7 @@ class DispensingService:
                         .with_for_update()
                         .all()
                     )
-                    for mv in movements:
+                    for mv in daily_movements:
                         if to_restore <= 0:
                             break
                         mv_qty = mv.quantity or Decimal("0")
@@ -852,6 +886,50 @@ class DispensingService:
                             mv.updated_by       = username
                             mv.updated_datetime = now_utc
                         to_restore -= give_back
+
+                # Restore WEEKLY pool separately so total WEEKLY deduction matches min(deducted, new_qty)
+                weekly_movements = (
+                    session.query(STOCK_MOVEMENT_MODEL)
+                    .filter(
+                        STOCK_MOVEMENT_MODEL.dispensing_item_id == item.id
+                        , STOCK_MOVEMENT_MODEL.stock_scope == "WEEKLY"
+                        , STOCK_MOVEMENT_MODEL.movement_type == "USAGE"
+                        , STOCK_MOVEMENT_MODEL.deleted_datetime.is_(None)
+                    )
+                    .order_by(STOCK_MOVEMENT_MODEL.created_datetime.desc())
+                    .with_for_update()
+                    .all()
+                )
+                weekly_deducted = sum((m.quantity or Decimal("0")) for m in weekly_movements)
+                to_restore_weekly = max(Decimal("0"), weekly_deducted - new_qty)
+                for mv in weekly_movements:
+                    if to_restore_weekly <= 0:
+                        break
+                    mv_qty = mv.quantity or Decimal("0")
+                    give_back = min(mv_qty, to_restore_weekly)
+                    if give_back <= 0:
+                        continue
+                    if mv.batch_id:
+                        batch = (
+                            session.query(STOCK_BATCH_MODEL)
+                            .filter(STOCK_BATCH_MODEL.id == mv.batch_id)
+                            .with_for_update()
+                            .first()
+                        )
+                        if batch:
+                            batch.remaining_qty    = (batch.remaining_qty or Decimal("0")) + give_back
+                            batch.updated_by       = username
+                            batch.updated_datetime = now_utc
+                    if give_back >= mv_qty:
+                        mv.status_code      = STATUS_CODE_ENUM.DELETED.value
+                        mv.deleted_by       = username
+                        mv.deleted_datetime = now_utc
+                    else:
+                        mv.quantity         = mv_qty - give_back
+                        mv.updated_by       = username
+                        mv.updated_datetime = now_utc
+                    to_restore_weekly -= give_back
+
                 if restored_stock > 0:
                     cls._sync_stock_usage(
                         session           = session
@@ -953,35 +1031,14 @@ class DispensingService:
         , target_date     : Optional[date] = None
         , department_code : Optional[str]  = None
     ) -> dict:
-        day_start = cls._day_start_time(session)
-        today_d   = target_date or utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
-        t_start, t_end = phnom_penh_cutoff_utc_bounds(today_d, today_d, day_start)
-
-        query = (
-            session.query(PATIENT_DISPENSING_MODEL)
-            .filter(
-                PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
-                , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
-                , PATIENT_DISPENSING_MODEL.dispense_date >= t_start
-                , PATIENT_DISPENSING_MODEL.dispense_date < t_end
-                , PATIENT_DISPENSING_MODEL.is_auto_assigned.is_(True)
-                , PATIENT_DISPENSING_MODEL.auto_confirmed.is_(False)
-            )
-        )
-        if department_code:
-            query = query.filter(PATIENT_DISPENSING_MODEL.department_code == department_code)
-        unconfirmed = query.order_by(PATIENT_DISPENSING_MODEL.patient_name).all()
+        """Daily usage is recorded manually each day; auto-assign is disabled."""
+        day_start    = cls._day_start_time(session)
+        actual_today = utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
+        today_d      = min(target_date, actual_today) if target_date else actual_today
         return {
             "target_date": str(today_d),
-            "pending_review_count": len(unconfirmed),
-            "unconfirmed": [
-                {
-                    "dispensing_id": str(r.id),
-                    "patient_id": str(r.patient_id) if r.patient_id else None,
-                    "patient_name": r.patient_name,
-                }
-                for r in unconfirmed
-            ],
+            "pending_review_count": 0,
+            "unconfirmed": [],
         }
 
 
@@ -993,245 +1050,13 @@ class DispensingService:
         , target_date     : Optional[date] = None
         , department_code : Optional[str]  = None
     ) -> dict:
-        """
-        On a new day, copy yesterday's dispensing for active non-discharged patients
-        (date_out IS NULL) who do not yet have any dispensing record today.
-        """
-    @classmethod
-    def _auto_assign_for_day(
-        cls
-        , session         : Session
-        , day_d           : date
-        , today_d         : date
-        , day_start       : str
-        , username        : str
-        , department_code : Optional[str] = None
-    ) -> Tuple[int, set, list]:
-        """Auto-assign one report day (`day_d`) from `day_d - 1` for active non-discharged patients."""
-        prev_d         = day_d - timedelta(days=1)
-        t_start, t_end = phnom_penh_cutoff_utc_bounds(day_d, day_d, day_start)
-        y_start, y_end = phnom_penh_cutoff_utc_bounds(prev_d, prev_d, day_start)
-
-        day_patient_ids = {
-            row[0]
-            for row in session.query(PATIENT_DISPENSING_MODEL.patient_id)
-            .filter(
-                PATIENT_DISPENSING_MODEL.patient_id.isnot(None)
-                , PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
-                , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
-                , PATIENT_DISPENSING_MODEL.dispense_date >= t_start
-                , PATIENT_DISPENSING_MODEL.dispense_date < t_end
-            )
-            .distinct()
-            .all()
-        }
-
-        active_patients = (
-            session.query(PATIENT_MODEL)
-            .filter(
-                PATIENT_MODEL.date_out.is_(None)
-                , PATIENT_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
-                , PATIENT_MODEL.deleted_datetime.is_(None)
-                , PATIENT_MODEL.date_in < t_end
-            )
-            .all()
-        )
-        eligible_ids = [p.id for p in active_patients if p.id not in day_patient_ids]
-        if not eligible_ids:
-            return 0, set(), []
-
-        y_query = (
-            session.query(PATIENT_DISPENSING_MODEL)
-            .options(joinedload(PATIENT_DISPENSING_MODEL.items).joinedload(PATIENT_DISPENSING_ITEM_MODEL.medicine))
-            .filter(
-                PATIENT_DISPENSING_MODEL.patient_id.in_(eligible_ids)
-                , PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
-                , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
-                , PATIENT_DISPENSING_MODEL.dispense_date >= y_start
-                , PATIENT_DISPENSING_MODEL.dispense_date < y_end
-            )
-            .order_by(PATIENT_DISPENSING_MODEL.dispense_date.asc())
-        )
-        if department_code:
-            y_query = y_query.filter(PATIENT_DISPENSING_MODEL.department_code == department_code)
-        prev_records = y_query.all()
-
-        dispense_dt      = utc_now_naive() if day_d == today_d else (t_start + timedelta(minutes=1))
-        created_count    = 0
-        touched_patients = set()
-        skipped          = []
-
-        for src in prev_records:
-            active_items = [it for it in src.items if it.deleted_datetime is None and it.status_code == STATUS_CODE_ENUM.ACTIVE.value]
-            if not active_items:
-                continue
-
-            usable_items = []
-            for it in active_items:
-                med = it.medicine
-                if not med or med.status_code != STATUS_CODE_ENUM.ACTIVE.value or med.deleted_datetime is not None:
-                    continue
-                usable_items.append((it, med))
-
-            if not usable_items:
-                continue
-
-            new_rec = PATIENT_DISPENSING_MODEL(
-                patient_id             = src.patient_id
-                , admission_id         = src.admission_id
-                , dispense_date        = dispense_dt
-                , department_code      = src.department_code
-                , category_code        = usable_items[0][1].category_code
-                , patient_name         = src.patient_name
-                , age                  = src.age
-                , sex                  = src.sex
-                , diagnostic           = src.diagnostic
-                , address_province     = src.address_province
-                , shift_code           = src.shift_code
-                , payment_code         = src.payment_code
-                , doctor_name          = src.doctor_name
-                , note                 = "Auto-assigned from previous day"
-                , is_auto_assigned     = True
-                , auto_confirmed       = False
-                , source_dispensing_id = src.id
-                , created_by           = username
-            )
-            session.add(new_rec)
-            session.flush()
-
-            for it, med in usable_items:
-                new_line = PATIENT_DISPENSING_ITEM_MODEL(
-                    dispensing_id = new_rec.id
-                    , medicine_id = med.id
-                    , quantity    = it.quantity
-                    , note        = "Auto-assigned from previous day"
-                    , created_by  = username
-                )
-                session.add(new_line)
-                session.flush()
-                stock_deducted = cls._deduct_fefo(
-                    session              = session
-                    , department_code    = src.department_code
-                    , med                = med
-                    , quantity           = it.quantity
-                    , dispense_date      = dispense_dt
-                    , dispensing_item_id = new_line.id
-                    , note               = new_line.note
-                    , username           = username
-                )
-                if stock_deducted > 0:
-                    cls._sync_stock_usage(
-                        session           = session
-                        , stock_date      = dispense_dt
-                        , department_code = src.department_code
-                        , medicine_id     = med.id
-                        , delta_qty       = stock_deducted
-                        , username        = username
-                    )
-                created_count += 1
-
-            if src.patient_id:
-                touched_patients.add(src.patient_id)
-
-        session.flush()
-        return created_count, touched_patients, skipped
-
-
-    @classmethod
-    def auto_assign_daily_usage(
-        cls
-        , session         : Session
-        , username        : str
-        , target_date     : Optional[date] = None
-        , department_code : Optional[str]  = None
-    ) -> dict:
-        """
-        On a new day (or after missed days), backfill and auto-assign daily usage for active
-        non-discharged patients (date_out IS NULL) from their previous day's usage.
-        """
-        day_start      = cls._day_start_time(session)
-        today_d        = target_date or utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
-        lookback_start = today_d - timedelta(days=30)
-        lb_utc, t_end  = phnom_penh_cutoff_utc_bounds(lookback_start, today_d, day_start)
-
-        earliest_dt = (
-            session.query(func.min(PATIENT_DISPENSING_MODEL.dispense_date))
-            .join(PATIENT_MODEL, PATIENT_DISPENSING_MODEL.patient_id == PATIENT_MODEL.id)
-            .filter(
-                PATIENT_MODEL.date_out.is_(None)
-                , PATIENT_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
-                , PATIENT_MODEL.deleted_datetime.is_(None)
-                , PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
-                , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
-                , PATIENT_DISPENSING_MODEL.dispense_date >= lb_utc
-                , PATIENT_DISPENSING_MODEL.dispense_date < t_end
-            )
-            .scalar()
-        )
-        start_d = (
-            utc_to_phnom_penh_report_date(earliest_dt, day_start) + timedelta(days=1)
-            if earliest_dt
-            else today_d
-        )
-        if start_d > today_d:
-            start_d = today_d
-
-        total_created    = 0
-        touched_patients = set()
-        all_skipped      = []
-        assigned_days    = []
-
-        cur_d = start_d
-        while cur_d <= today_d:
-            c, pts, sk = cls._auto_assign_for_day(
-                session           = session
-                , day_d           = cur_d
-                , today_d         = today_d
-                , day_start       = day_start
-                , username        = username
-                , department_code = department_code
-            )
-            if c > 0:
-                total_created += c
-                touched_patients.update(pts)
-                assigned_days.append(str(cur_d))
-            all_skipped.extend(sk)
-            cur_d += timedelta(days=1)
-
-        if total_created > 0:
-            date_span = f"{assigned_days[0]} → {assigned_days[-1]}" if len(assigned_days) > 1 else str(today_d)
-            NotificationService.log(
-                session
-                , action         = "AUTO_ASSIGN"
-                , entity_type    = "DISPENSING"
-                , title          = f"Auto-assigned usage for {len(touched_patients)} patient(s)"
-                , title_kh       = f"បានកត់ត្រាការប្រើប្រាស់ស្វ័យប្រវត្តិសម្រាប់អ្នកជំងឺ {len(touched_patients)} នាក់"
-                , message        = f"{total_created} medicine item(s) assigned for {date_span}"
-                , message_kh     = f"បានចម្លងឱសថ {total_created} មុខសម្រាប់ថ្ងៃ {date_span}"
-                , actor_username = username
-            )
-        if all_skipped:
-            today_start_utc, _ = phnom_penh_cutoff_utc_bounds(today_d, today_d, day_start)
-            if not NotificationService.has_recent(session, "OUT_OF_STOCK", today_start_utc):
-                preview_meds = ", ".join(dict.fromkeys(s["medicine_name"] for s in all_skipped[:4]))
-                NotificationService.log(
-                    session
-                    , action         = "OUT_OF_STOCK"
-                    , entity_type    = "DISPENSING"
-                    , title          = f"Auto-assign skipped {len(all_skipped)} out-of-stock item(s)"
-                    , title_kh       = f"រំលងការកត់ត្រាស្វ័យប្រវត្តិ {len(all_skipped)} មុខដោយសារអស់ស្តុក"
-                    , message        = preview_meds
-                    , message_kh     = preview_meds
-                    , actor_username = username
-                )
-        session.commit()
-        status_info = cls.auto_assign_status(session, today_d, department_code)
+        """Daily usage is recorded manually each day; auto-assign is disabled (safe no-op for stale clients)."""
+        status_info = cls.auto_assign_status(session, target_date, department_code)
         return {
-            "target_date": str(today_d),
-            "assigned_days": assigned_days,
-            "created_count": total_created,
-            "patient_count": len(touched_patients),
-            "skipped": all_skipped,
+            "assigned_days": [],
+            "created_count": 0,
+            "patient_count": 0,
+            "skipped": [],
             **status_info,
         }
 
@@ -1247,7 +1072,8 @@ class DispensingService:
         , department_code : Optional[str]        = None
     ) -> dict:
         day_start      = cls._day_start_time(session)
-        today_d        = target_date or utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
+        actual_today   = utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
+        today_d        = min(target_date, actual_today) if target_date else actual_today
         t_start, t_end = phnom_penh_cutoff_utc_bounds(today_d, today_d, day_start)
 
         query = session.query(PATIENT_DISPENSING_MODEL).filter(
@@ -1404,7 +1230,7 @@ class DispensingService:
         , offset          : int            = 0
         , day_start_time  : Optional[str]  = None
     ) -> Tuple[List[DispensingResponse], int]:
-        effective_day_start = day_start_time or cls._day_start_time(session, "USAGE_LIST")
+        effective_day_start = day_start_time or "00:00"
         query = (
             session.query(PATIENT_DISPENSING_MODEL)
             .options(

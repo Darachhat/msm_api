@@ -187,6 +187,7 @@ def list_medicines(
     , tabs          : Optional[str]  = Query(None, description = "Comma-separated: TABLET,INJECTION,NARCOTIC")
     , status_code   : Optional[str]  = Query("ACTIVE", description = "ACTIVE | INACTIVE | ALL")
     , with_stock    : bool           = Query(False)
+    , stock_scope   : Optional[str]  = Query("DAILY", description = "DAILY | WEEKLY")
     , search        : Optional[str]  = Query(None)
     , limit         : int            = Query(100, ge = 1, le = 1000)
     , offset        : int            = Query(0, ge = 0)
@@ -202,6 +203,7 @@ def list_medicines(
         , status_code     = status_code
         , search          = search
         , with_stock      = with_stock
+        , stock_scope     = stock_scope
         , department_code = effective_dept
         , limit           = limit
         , offset          = offset
