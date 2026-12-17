@@ -498,13 +498,29 @@ class SettingService:
 
 
     @staticmethod
+    def _clean_category_options(opts: Optional[List[str]]) -> Optional[List[str]]:
+        if opts is None:
+            return None
+        cleaned: List[str] = []
+        seen = set()
+        for raw in opts:
+            val = ",".join(part.strip().upper() for part in str(raw or "").split(",") if part.strip())
+            if val and val not in seen:
+                seen.add(val)
+                cleaned.append(val)
+        return cleaned if cleaned else None
+
+
+    @staticmethod
     def update_report_type(
-        session          : Session
-        , code           : str
-        , username       : str
-        , day_start_time : Optional[str]  = None
-        , allow_print    : Optional[bool] = None
-        , allow_excel    : Optional[bool] = None
+        session                   : Session
+        , code                    : str
+        , username                : str
+        , day_start_time          : Optional[str]       = None
+        , allow_print             : Optional[bool]      = None
+        , allow_excel             : Optional[bool]      = None
+        , category_options        : Optional[List[str]] = None
+        , update_category_options : bool                = False
     ) -> REPORT_TYPE_MODEL:
         row = (
             session.query(REPORT_TYPE_MODEL)
@@ -526,6 +542,8 @@ class SettingService:
             row.allow_print = allow_print
         if allow_excel is not None:
             row.allow_excel = allow_excel
+        if update_category_options:
+            row.category_options = SettingService._clean_category_options(category_options)
         row.updated_by       = username
         row.updated_datetime = utc_now_naive()
         session.commit()

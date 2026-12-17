@@ -311,11 +311,13 @@ def update_report_type(
 ):
     row = SettingService.update_report_type(
         session
-        , code           = code
-        , username       = current_user.username
-        , day_start_time = payload.day_start_time
-        , allow_print    = payload.allow_print
-        , allow_excel    = payload.allow_excel
+        , code                    = code
+        , username                = current_user.username
+        , day_start_time          = payload.day_start_time
+        , allow_print             = payload.allow_print
+        , allow_excel             = payload.allow_excel
+        , category_options        = payload.category_options
+        , update_category_options = "category_options" in payload.model_fields_set
     )
     return IResponseBase(data = ReportTypeResponse.model_validate(row), message = "Report setting updated")
 

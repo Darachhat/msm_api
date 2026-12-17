@@ -95,23 +95,25 @@ class LoginHistoryResponse(BaseModel):
 
 
 class ReportTypeResponse(BaseModel):
-    id             : UUID
-    code           : str
-    name           : str
-    name_kh        : Optional[str] = None
-    description    : Optional[str] = None
-    day_start_time : str           = "00:00"
-    record_order   : int           = 0
-    allow_print    : bool          = True
-    allow_excel    : bool          = True
+    id               : UUID
+    code             : str
+    name             : str
+    name_kh          : Optional[str]       = None
+    description      : Optional[str]       = None
+    day_start_time   : str                 = "00:00"
+    record_order     : int                 = 0
+    allow_print      : bool                = True
+    allow_excel      : bool                = True
+    category_options : Optional[List[str]] = None
 
     model_config = ConfigDict(from_attributes = True)
 
 
 class ReportTypeUpdate(BaseModel):
-    day_start_time : Optional[str]  = Field(None, pattern = r"^([01]\d|2[0-3]):[0-5]\d$")
-    allow_print    : Optional[bool] = None
-    allow_excel    : Optional[bool] = None
+    day_start_time   : Optional[str]       = Field(None, pattern = r"^([01]\d|2[0-3]):[0-5]\d$")
+    allow_print      : Optional[bool]      = None
+    allow_excel      : Optional[bool]      = None
+    category_options : Optional[List[str]] = None
 
 
 class ShiftSettingResponse(BaseModel):

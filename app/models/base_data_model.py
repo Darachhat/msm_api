@@ -1,8 +1,8 @@
-from typing import Optional
+from typing import List, Optional
 import uuid
 
 from sqlalchemy                     import Boolean, ForeignKey, Integer, SmallInteger, String, Text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm                 import Mapped, mapped_column, relationship
 
 from app.models.base_model import Base
@@ -218,8 +218,9 @@ class REPORT_TYPE_MODEL(Base):
     description    : Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     day_start_time : Mapped[str]           = mapped_column(String(5), nullable=False, default="00:00")
     record_order   : Mapped[int]           = mapped_column(SmallInteger, nullable=False, default=0)
-    allow_print    : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True)
-    allow_excel    : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True)
+    allow_print      : Mapped[bool]                = mapped_column(Boolean, nullable=False, default=True)
+    allow_excel      : Mapped[bool]                = mapped_column(Boolean, nullable=False, default=True)
+    category_options : Mapped[Optional[List[str]]] = mapped_column(JSONB, nullable=True)
 
 
 class DISCHARGE_TYPE_MODEL(Base):
