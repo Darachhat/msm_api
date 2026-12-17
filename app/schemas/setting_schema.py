@@ -220,6 +220,7 @@ class AppSettingResponse(BaseModel):
     default_theme        : str = Field("light")
     default_style        : str = Field("navy")
     default_font_size    : str = Field("md")
+    default_font_family  : str = Field("kantumruy-pro")
     default_menu_type    : str = Field("expanded")
     default_table_layout : str = Field("classic")
 
@@ -230,6 +231,7 @@ class AppSettingUpdate(BaseModel):
     default_theme        : Optional[str] = Field(None, pattern = r"^(light|system|dark)$")
     default_style        : Optional[str] = Field(None, pattern = r"^(navy|navy-glass|ocean|sand|sky|sky-glass|aurora|emerald|slate)$")
     default_font_size    : Optional[str] = Field(None, pattern = r"^(xs|sm|md|lg)$")
+    default_font_family  : Optional[str] = Field(None, pattern = r"^(noto-sans-khmer|kantumruy-pro|battambang|hanuman|koulen|noto-serif-khmer)$")
     default_menu_type    : Optional[str] = Field(None, pattern = r"^(compact|expanded|top)$")
     default_table_layout : Optional[str] = Field(None, pattern = r"^(classic|compact)$")
 
