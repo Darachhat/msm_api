@@ -4,9 +4,9 @@ from uuid   import UUID
 from fastapi        import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps.auth_deps      import get_current_user, require_permission
+from app.api.deps.auth_deps      import get_current_user, require_permission, require_roles
 from app.core.db                 import getSession
-from app.core.enum               import PERMISSION_ACTION_ENUM, SERVICE_MODULE_ENUM, is_admin_role
+from app.core.enum               import PERMISSION_ACTION_ENUM, ROLE_CODE_ENUM, SERVICE_MODULE_ENUM, is_admin_role
 from app.models.data_model       import USER_MODEL
 from app.schemas.base_schema     import IResponseBase
 from app.schemas.medicine_schema import (
@@ -24,7 +24,8 @@ from app.schemas.medicine_schema import (
 from app.services.medicine_service      import MedicineService
 from app.services.medicine_type_service import MedicineTypeService
 
-router = APIRouter()
+router               = APIRouter()
+_require_super_admin = require_roles([ROLE_CODE_ENUM.SUPER_ADMIN.value])
 
 
 @router.get(
@@ -48,9 +49,7 @@ def list_medicine_forms(
 def create_medicine_form(
     payload        : MedicineFormCreate
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.WRITE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     return IResponseBase(
         data      = MedicineTypeService.create_form(session, payload, current_user.username)
@@ -67,9 +66,7 @@ def update_medicine_form(
     form_id        : UUID
     , payload      : MedicineFormUpdate
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     return IResponseBase(
         data      = MedicineTypeService.update_form(session, form_id, payload, current_user.username)
@@ -85,9 +82,7 @@ def update_medicine_form(
 def delete_medicine_form(
     form_id        : UUID
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.DELETE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     return IResponseBase(
         data      = MedicineTypeService.delete_form(session, form_id, current_user.username)
@@ -116,9 +111,7 @@ def list_medicine_categories(
 def create_medicine_category(
     payload        : MedicineCategoryCreate
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.WRITE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     return IResponseBase(
         data      = MedicineTypeService.create_category(session, payload, current_user.username)
@@ -135,9 +128,7 @@ def update_medicine_category(
     category_id    : UUID
     , payload      : MedicineCategoryUpdate
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     return IResponseBase(
         data      = MedicineTypeService.update_category(session, category_id, payload, current_user.username)
@@ -153,9 +144,7 @@ def update_medicine_category(
 def delete_medicine_category(
     category_id    : UUID
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.DELETE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     return IResponseBase(
         data      = MedicineTypeService.delete_category(session, category_id, current_user.username)

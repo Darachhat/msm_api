@@ -5,9 +5,9 @@ from uuid     import UUID
 from fastapi        import APIRouter, Depends, File, Query, UploadFile, status
 from sqlalchemy.orm import Session
 
-from app.api.deps.auth_deps     import get_current_user, require_permission
+from app.api.deps.auth_deps     import get_current_user, require_permission, require_roles
 from app.core.db                import getSession
-from app.core.enum              import PERMISSION_ACTION_ENUM, SERVICE_MODULE_ENUM
+from app.core.enum              import PERMISSION_ACTION_ENUM, ROLE_CODE_ENUM, SERVICE_MODULE_ENUM
 from app.models.data_model      import USER_MODEL
 from app.schemas.auth_schema    import UserResponse
 from app.schemas.base_schema    import IResponseBase
@@ -263,6 +263,9 @@ def list_login_history(
     return IResponseBase(data = rows, total = total)
 
 
+_require_super_admin = require_roles([ROLE_CODE_ENUM.SUPER_ADMIN.value])
+
+
 # --- Report Types (day cutoff time in UTC+7) ---
 @router.get(
     "/report-types"
@@ -271,9 +274,7 @@ def list_login_history(
 )
 def list_report_types(
     session        : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.READ)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     rows = SettingService.list_report_types(session)
     return IResponseBase(data = [ReportTypeResponse.model_validate(r) for r in rows])
@@ -287,9 +288,7 @@ def list_report_types(
 def update_all_report_types(
     payload        : ReportTypeUpdate
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     rows = SettingService.update_all_report_types(
         session
@@ -310,9 +309,7 @@ def update_report_type(
     code           : str
     , payload      : ReportTypeUpdate
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     row = SettingService.update_report_type(
         session
@@ -336,9 +333,7 @@ def update_report_type(
 def list_shifts(
     include_inactive : bool       = Query(True)
     , session        : Session    = Depends(getSession)
-    , current_user   : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.READ)
-    )
+    , current_user   : USER_MODEL = Depends(_require_super_admin)
 ):
     rows = SettingService.list_shifts(session, include_inactive = include_inactive)
     return IResponseBase(data = rows)
@@ -352,9 +347,7 @@ def list_shifts(
 def create_shift(
     payload        : ShiftCreate
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.WRITE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     row = SettingService.create_shift(session, payload, current_user.username)
     return IResponseBase(data = row, message = "Shift created")
@@ -369,9 +362,7 @@ def update_shift(
     shift_id       : UUID
     , payload      : ShiftUpdate
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     row = SettingService.update_shift(session, shift_id, payload, current_user.username)
     return IResponseBase(data = row, message = "Shift updated")
@@ -385,9 +376,7 @@ def update_shift(
 def delete_shift(
     shift_id       : UUID
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.DELETE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     result = SettingService.delete_shift(session, shift_id, current_user.username)
     return IResponseBase(data = result, message = "Shift deleted")
@@ -402,9 +391,7 @@ def delete_shift(
 def list_payment_methods(
     include_inactive : bool       = Query(True)
     , session        : Session    = Depends(getSession)
-    , current_user   : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.READ)
-    )
+    , current_user   : USER_MODEL = Depends(_require_super_admin)
 ):
     rows = SettingService.list_payment_methods(session, include_inactive = include_inactive)
     return IResponseBase(data = rows)
@@ -418,9 +405,7 @@ def list_payment_methods(
 def create_payment_method(
     payload        : PaymentMethodCreate
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.WRITE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     row = SettingService.create_payment_method(session, payload, current_user.username)
     return IResponseBase(data = row, message = "Payment method created")
@@ -435,9 +420,7 @@ def update_payment_method(
     payment_method_id : UUID
     , payload         : PaymentMethodUpdate
     , session         : Session    = Depends(getSession)
-    , current_user    : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
-    )
+    , current_user    : USER_MODEL = Depends(_require_super_admin)
 ):
     row = SettingService.update_payment_method(session, payment_method_id, payload, current_user.username)
     return IResponseBase(data = row, message = "Payment method updated")
@@ -451,9 +434,7 @@ def update_payment_method(
 def delete_payment_method(
     payment_method_id : UUID
     , session         : Session    = Depends(getSession)
-    , current_user    : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.DELETE)
-    )
+    , current_user    : USER_MODEL = Depends(_require_super_admin)
 ):
     result = SettingService.delete_payment_method(session, payment_method_id, current_user.username)
     return IResponseBase(data = result, message = "Payment method deleted")
@@ -468,9 +449,7 @@ def delete_payment_method(
 def list_doctors(
     include_inactive : bool       = Query(True)
     , session        : Session    = Depends(getSession)
-    , current_user   : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.READ)
-    )
+    , current_user   : USER_MODEL = Depends(_require_super_admin)
 ):
     rows = SettingService.list_doctors(session, include_inactive = include_inactive)
     return IResponseBase(data = rows)
@@ -484,9 +463,7 @@ def list_doctors(
 def create_doctor(
     payload        : DoctorCreate
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.WRITE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     row = SettingService.create_doctor(session, payload, current_user.username)
     return IResponseBase(data = row, message = "Doctor created")
@@ -501,9 +478,7 @@ def update_doctor(
     doctor_id      : UUID
     , payload      : DoctorUpdate
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     row = SettingService.update_doctor(session, doctor_id, payload, current_user.username)
     return IResponseBase(data = row, message = "Doctor updated")
@@ -517,9 +492,7 @@ def update_doctor(
 def delete_doctor(
     doctor_id      : UUID
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.DELETE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     result = SettingService.delete_doctor(session, doctor_id, current_user.username)
     return IResponseBase(data = result, message = "Doctor deleted")
@@ -546,9 +519,7 @@ def get_app_settings(
 def update_app_settings(
     payload        : AppSettingUpdate
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     res = SettingService.update_app_settings(session, payload, current_user.username)
     return IResponseBase(data = res, message = "Settings updated")
@@ -562,9 +533,7 @@ def update_app_settings(
 )
 def list_storage_accounts(
     session        : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.READ)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     return IResponseBase(data = SettingService.list_storage_accounts(session))
 
@@ -578,9 +547,7 @@ def list_storage_accounts(
 def create_storage_account(
     payload        : StorageAccountCreate
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.WRITE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     row = SettingService.create_storage_account(session, payload, current_user.username)
     return IResponseBase(data = row, message = "Storage account created")
@@ -595,9 +562,7 @@ def update_storage_account(
     account_id     : UUID
     , payload      : StorageAccountUpdate
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     row = SettingService.update_storage_account(session, account_id, payload, current_user.username)
     return IResponseBase(data = row, message = "Storage account updated")
@@ -611,9 +576,7 @@ def update_storage_account(
 def delete_storage_account(
     account_id     : UUID
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.DELETE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     result = SettingService.delete_storage_account(session, account_id, current_user.username)
     return IResponseBase(data = result, message = "Storage account updated")
@@ -627,9 +590,7 @@ def delete_storage_account(
 def test_storage_account(
     account_id     : UUID
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     result = SettingService.test_storage_account(session, account_id)
     return IResponseBase(data = result, message = result.message)
@@ -643,9 +604,7 @@ def test_storage_account(
 )
 def list_system_assets(
     session        : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.READ)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     return IResponseBase(data = SettingService.list_system_assets(session))
 
@@ -659,9 +618,7 @@ async def upload_system_asset(
     code           : str
     , file         : UploadFile = File(...)
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     content = await file.read()
     row = SettingService.upload_system_asset(
@@ -683,9 +640,7 @@ async def upload_system_asset(
 def reset_system_asset(
     code           : str
     , session      : Session    = Depends(getSession)
-    , current_user : USER_MODEL = Depends(
-        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
-    )
+    , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
     row = SettingService.reset_system_asset(session, code, current_user.username)
     return IResponseBase(data = row, message = "System asset reset to default")
