@@ -48,6 +48,16 @@ class USER_MODEL(Base):
         , ForeignKey("base_data.department.code")
         , nullable = True
     )
+    avatar_file_id      : Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True)
+        , ForeignKey("data.file_object.id", ondelete="SET NULL")
+        , nullable = True
+    )
+    cover_file_id       : Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True)
+        , ForeignKey("data.file_object.id", ondelete="SET NULL")
+        , nullable = True
+    )
     is_active           : Mapped[bool]               = mapped_column(Boolean, nullable=False, default=True)
     token_version       : Mapped[int]                = mapped_column(Integer, nullable=False, default=0)
     last_login_datetime : Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)

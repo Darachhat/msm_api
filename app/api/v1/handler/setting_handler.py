@@ -2,7 +2,7 @@ from datetime import date
 from typing   import List, Optional
 from uuid     import UUID
 
-from fastapi        import APIRouter, Depends, Query, status
+from fastapi        import APIRouter, Depends, File, Query, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.deps.auth_deps     import get_current_user, require_permission
@@ -36,6 +36,7 @@ from app.schemas.setting_schema import (
     , StorageAccountResponse
     , StorageAccountTestResult
     , StorageAccountUpdate
+    , SystemAssetResponse
     , UserCreateByAdmin
     , UserUpdateByAdmin
 )
@@ -632,3 +633,59 @@ def test_storage_account(
 ):
     result = SettingService.test_storage_account(session, account_id)
     return IResponseBase(data = result, message = result.message)
+
+
+# --- System Assets (Branding & User Guide images backed by Cloudflare R2) ---
+@router.get(
+    "/assets"
+    , response_model = IResponseBase[List[SystemAssetResponse]]
+    , summary        = "List configurable system assets (logos, default avatar/cover, guide screenshots)"
+)
+def list_system_assets(
+    session        : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.READ)
+    )
+):
+    return IResponseBase(data = SettingService.list_system_assets(session))
+
+
+@router.post(
+    "/assets/{code}/upload"
+    , response_model = IResponseBase[SystemAssetResponse]
+    , summary        = "Upload and replace a system asset image in Cloudflare R2"
+)
+async def upload_system_asset(
+    code           : str
+    , file         : UploadFile = File(...)
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
+    )
+):
+    content = await file.read()
+    row = SettingService.upload_system_asset(
+        session        = session
+        , code         = code
+        , content      = content
+        , content_type = file.content_type or ""
+        , filename     = file.filename or f"{code.lower()}.png"
+        , username     = current_user.username
+    )
+    return IResponseBase(data = row, message = "System asset updated")
+
+
+@router.delete(
+    "/assets/{code}"
+    , response_model = IResponseBase[SystemAssetResponse]
+    , summary        = "Reset a system asset back to its built-in default"
+)
+def reset_system_asset(
+    code           : str
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
+    )
+):
+    row = SettingService.reset_system_asset(session, code, current_user.username)
+    return IResponseBase(data = row, message = "System asset reset to default")

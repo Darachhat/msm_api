@@ -285,3 +285,27 @@ class StorageAccountUpdate(BaseModel):
 class StorageAccountTestResult(BaseModel):
     ok      : bool
     message : str
+
+
+class SystemAssetResponse(BaseModel):
+    id               : UUID
+    code             : str
+    name             : str
+    name_kh          : Optional[str]      = None
+    category         : str                = "BRANDING"
+    url              : str
+    default_url      : str
+    is_custom        : bool               = False
+    file_size        : Optional[int]      = None
+    mime_type        : Optional[str]      = None
+    record_order     : int                = 0
+    updated_datetime : Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes = True)
+
+
+class PublicAssetItem(BaseModel):
+    code        : str
+    url         : str
+    default_url : str
+    is_custom   : bool = False

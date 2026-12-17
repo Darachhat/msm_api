@@ -312,3 +312,23 @@ class STORAGE_ACCOUNT_MODEL(Base):
     presigned_expire_seconds : Mapped[int]           = mapped_column(Integer, nullable=False, default=3600)
     is_default               : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=False)
     note                     : Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class SYSTEM_ASSET_MODEL(Base):
+    """base_data.system_asset — Configurable system branding & user guide images backed by R2."""
+
+    __tablename__  = "system_asset"
+    __table_args__ = {"schema": "base_data"}
+
+    id             : Mapped[uuid.UUID]           = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    code           : Mapped[str]                 = mapped_column(String(60), nullable=False, unique=True)
+    name           : Mapped[str]                 = mapped_column(String(150), nullable=False)
+    name_kh        : Mapped[Optional[str]]       = mapped_column(String(150), nullable=True)
+    category       : Mapped[str]                 = mapped_column(String(30), nullable=False, default="BRANDING")
+    file_object_id : Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True)
+        , ForeignKey("data.file_object.id", ondelete="SET NULL")
+        , nullable = True
+    )
+    default_url    : Mapped[str]                 = mapped_column(String(255), nullable=False)
+    record_order   : Mapped[int]                 = mapped_column(SmallInteger, nullable=False, default=0)

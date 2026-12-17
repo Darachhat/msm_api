@@ -140,13 +140,17 @@ class FileService:
             , f"size: {len(data)}"
         )
 
+        headers = {
+            "Content-Disposition": f"{disposition}; filename*=UTF-8''{encoded_name}"
+            , "Content-Length"   : str(len(data))
+        }
+        if inline:
+            headers["Cache-Control"] = "public, max-age=86400"
+
         return Response(
             content    = data
             , media_type = file_obj.mime_type
-            , headers  = {
-                "Content-Disposition": f"{disposition}; filename*=UTF-8''{encoded_name}"
-                , "Content-Length"   : str(len(data))
-            }
+            , headers  = headers
         )
 
 

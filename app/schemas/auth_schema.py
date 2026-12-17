@@ -81,6 +81,8 @@ class UserResponse(BaseModel):
     department_code     : Optional[str]                   = None
     is_active           : bool
     last_login_datetime : Optional[datetime]              = None
+    avatar_url          : Optional[str]                   = None
+    cover_url           : Optional[str]                   = None
     permissions         : Optional[Dict[str, List[str]]]  = None
 
     model_config = ConfigDict(from_attributes = True)

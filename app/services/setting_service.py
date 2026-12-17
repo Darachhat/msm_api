@@ -7,6 +7,7 @@ from fastapi        import HTTPException, status
 from sqlalchemy     import func
 from sqlalchemy.orm import Session
 
+from app.core.config            import settings
 from app.core.constants         import utc_now_naive
 from app.core.enum              import STATUS_CODE_ENUM, is_admin_role
 from app.core.log               import logger
@@ -19,6 +20,7 @@ from app.models.base_data_model import (
     , ROLE_MODEL
     , SHIFT_MODEL
     , STORAGE_ACCOUNT_MODEL
+    , SYSTEM_ASSET_MODEL
 )
 from app.models.data_model      import FILE_OBJECT_MODEL, PATIENT_DISPENSING_MODEL, REFRESH_TOKEN_MODEL, USER_MODEL
 from app.models.track_model     import AUTH_AUDIT_LOG_MODEL
@@ -32,6 +34,7 @@ from app.schemas.setting_schema import (
     , PaymentMethodCreate
     , PaymentMethodSettingResponse
     , PaymentMethodUpdate
+    , PublicAssetItem
     , RoleCreate
     , RolePermissionResponse
     , RoleResponse
@@ -43,9 +46,11 @@ from app.schemas.setting_schema import (
     , StorageAccountResponse
     , StorageAccountTestResult
     , StorageAccountUpdate
+    , SystemAssetResponse
     , UserCreateByAdmin
     , UserUpdateByAdmin
 )
+from app.services.file_service       import FileService
 from app.services.permission_service import PermissionService
 from app.services.r2_object_service  import R2ObjectService
 
@@ -1254,3 +1259,237 @@ class SettingService:
             , region            = row.region
         )
         return StorageAccountTestResult(ok = ok, message = msg)
+
+
+    # --- System Assets (base_data.system_asset, backed by Cloudflare R2) ---
+    _ALLOWED_ASSET_MIMES = {
+        "image/png"     : ".png"
+        , "image/jpeg"  : ".jpg"
+        , "image/webp"  : ".webp"
+        , "image/svg+xml": ".svg"
+    }
+    _MAX_ASSET_BYTES = 5 * 1024 * 1024  # 5 MB
+
+    @staticmethod
+    def _preview_url_for_file(file_obj: Optional[FILE_OBJECT_MODEL]) -> Optional[str]:
+        if not file_obj or not file_obj.path_code:
+            return None
+        api_prefix = settings.API_V1_STR.rstrip("/")
+        ts = int(file_obj.created_datetime.timestamp()) if file_obj.created_datetime else 0
+        suffix = f"?v={ts}" if ts else ""
+        return f"{api_prefix}/files/preview/{file_obj.path_code}{suffix}"
+
+    @classmethod
+    def _to_asset_response(
+        cls
+        , row      : SYSTEM_ASSET_MODEL
+        , file_map : Dict[UUID, FILE_OBJECT_MODEL]
+    ) -> SystemAssetResponse:
+        fobj      = file_map.get(row.file_object_id) if row.file_object_id else None
+        r2_url    = cls._preview_url_for_file(fobj)
+        is_custom = bool(r2_url)
+        return SystemAssetResponse(
+            id                 = row.id
+            , code             = row.code
+            , name             = row.name
+            , name_kh          = row.name_kh
+            , category         = row.category
+            , url              = r2_url or row.default_url
+            , default_url      = row.default_url
+            , is_custom        = is_custom
+            , file_size        = fobj.size if fobj else None
+            , mime_type        = fobj.mime_type if fobj else None
+            , record_order     = row.record_order
+            , updated_datetime = row.updated_datetime or row.created_datetime
+        )
+
+    @classmethod
+    def list_system_assets(cls, session: Session) -> List[SystemAssetResponse]:
+        try:
+            rows = (
+                session.query(SYSTEM_ASSET_MODEL)
+                .filter(
+                    SYSTEM_ASSET_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                    , SYSTEM_ASSET_MODEL.deleted_datetime.is_(None)
+                )
+                .order_by(SYSTEM_ASSET_MODEL.record_order, SYSTEM_ASSET_MODEL.code)
+                .all()
+            )
+        except Exception:
+            session.rollback()
+            return []
+
+        file_ids = [r.file_object_id for r in rows if r.file_object_id]
+        file_map: Dict[UUID, FILE_OBJECT_MODEL] = {}
+        if file_ids:
+            files = (
+                session.query(FILE_OBJECT_MODEL)
+                .filter(
+                    FILE_OBJECT_MODEL.id.in_(file_ids)
+                    , FILE_OBJECT_MODEL.deleted_datetime.is_(None)
+                )
+                .all()
+            )
+            file_map = {f.id: f for f in files}
+        return [cls._to_asset_response(r, file_map) for r in rows]
+
+    @classmethod
+    def get_public_assets(cls, session: Session) -> Dict[str, PublicAssetItem]:
+        assets = cls.list_system_assets(session)
+        return {
+            a.code: PublicAssetItem(
+                code          = a.code
+                , url         = a.url
+                , default_url = a.default_url
+                , is_custom   = a.is_custom
+            )
+            for a in assets
+        }
+
+    @classmethod
+    def upload_system_asset(
+        cls
+        , session      : Session
+        , code         : str
+        , content      : bytes
+        , content_type : str
+        , filename     : str
+        , username     : str
+    ) -> SystemAssetResponse:
+        clean_code = code.strip().upper()
+        row = (
+            session.query(SYSTEM_ASSET_MODEL)
+            .filter(
+                SYSTEM_ASSET_MODEL.code == clean_code
+                , SYSTEM_ASSET_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , SYSTEM_ASSET_MODEL.deleted_datetime.is_(None)
+            )
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "System asset not found.")
+
+        mime = (content_type or "").split(";")[0].strip().lower()
+        ext  = cls._ALLOWED_ASSET_MIMES.get(mime)
+        if not ext:
+            raise HTTPException(
+                status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                , detail    = "Unsupported image type. Allowed: PNG, JPEG, WEBP, SVG."
+            )
+        if not content or len(content) > cls._MAX_ASSET_BYTES:
+            raise HTTPException(
+                status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                , detail    = "Image must be non-empty and at most 5 MB."
+            )
+
+        file_obj = FileService.upload_and_register(
+            session      = session
+            , content    = content
+            , filename   = filename or f"{clean_code.lower()}{ext}"
+            , ext        = ext
+            , mime_type  = mime
+            , title      = row.name
+            , module     = "assets"
+            , created_by = username
+        )
+        row.file_object_id   = file_obj.id
+        row.updated_by       = username
+        row.updated_datetime = utc_now_naive()
+        session.commit()
+        session.refresh(row)
+        logger.info("SettingService.upload_system_asset: uploaded", f"code: {clean_code}", f"username: {username}")
+        return cls._to_asset_response(row, {file_obj.id: file_obj})
+
+    @classmethod
+    def reset_system_asset(cls, session: Session, code: str, username: str) -> SystemAssetResponse:
+        clean_code = code.strip().upper()
+        row = (
+            session.query(SYSTEM_ASSET_MODEL)
+            .filter(
+                SYSTEM_ASSET_MODEL.code == clean_code
+                , SYSTEM_ASSET_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , SYSTEM_ASSET_MODEL.deleted_datetime.is_(None)
+            )
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "System asset not found.")
+
+        row.file_object_id   = None
+        row.updated_by       = username
+        row.updated_datetime = utc_now_naive()
+        session.commit()
+        session.refresh(row)
+        logger.info("SettingService.reset_system_asset: reset to default", f"code: {clean_code}", f"username: {username}")
+        return cls._to_asset_response(row, {})
+
+    @classmethod
+    def resolve_user_media_urls(cls, session: Session, user: USER_MODEL) -> Tuple[Optional[str], Optional[str]]:
+        ids = [fid for fid in (getattr(user, "avatar_file_id", None), getattr(user, "cover_file_id", None)) if fid]
+        if not ids:
+            return None, None
+        files = (
+            session.query(FILE_OBJECT_MODEL)
+            .filter(
+                FILE_OBJECT_MODEL.id.in_(ids)
+                , FILE_OBJECT_MODEL.deleted_datetime.is_(None)
+            )
+            .all()
+        )
+        fmap = {f.id: f for f in files}
+        return (
+            cls._preview_url_for_file(fmap.get(user.avatar_file_id)) if user.avatar_file_id else None
+            , cls._preview_url_for_file(fmap.get(user.cover_file_id)) if user.cover_file_id else None
+        )
+
+    @classmethod
+    def upload_user_media(
+        cls
+        , session      : Session
+        , user         : USER_MODEL
+        , kind         : str  # "avatar" | "cover"
+        , content      : bytes
+        , content_type : str
+        , filename     : str
+    ) -> Optional[str]:
+        allowed = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
+        mime    = (content_type or "").split(";")[0].strip().lower()
+        ext     = allowed.get(mime)
+        if not ext:
+            raise HTTPException(
+                status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                , detail    = "Unsupported image type. Allowed: PNG, JPEG, WEBP."
+            )
+        if not content or len(content) > cls._MAX_ASSET_BYTES:
+            raise HTTPException(
+                status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+                , detail    = "Image must be non-empty and at most 5 MB."
+            )
+        file_obj = FileService.upload_and_register(
+            session      = session
+            , content    = content
+            , filename   = filename or f"{user.username}_{kind}{ext}"
+            , ext        = ext
+            , mime_type  = mime
+            , title      = f"{user.username} {kind}"
+            , module     = f"users/{kind}"
+            , created_by = user.username
+        )
+        if kind == "avatar":
+            user.avatar_file_id = file_obj.id
+        else:
+            user.cover_file_id = file_obj.id
+        user.updated_by       = user.username
+        user.updated_datetime = utc_now_naive()
+        session.commit()
+        return cls._preview_url_for_file(file_obj)
+
+    @staticmethod
+    def delete_user_media(session: Session, user: USER_MODEL, kind: str) -> None:
+        if kind == "avatar":
+            user.avatar_file_id = None
+        else:
+            user.cover_file_id = None
+        user.updated_by       = user.username
+        user.updated_datetime = utc_now_naive()
+        session.commit()

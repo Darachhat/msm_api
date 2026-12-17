@@ -1,7 +1,7 @@
 from typing import List, Optional
 from uuid   import UUID
 
-from fastapi        import APIRouter, Body, Depends, Request, Response
+from fastapi        import APIRouter, Body, Depends, File, Request, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.api.deps.auth_deps          import get_current_user, is_mobile_client, require_csrf_if_web, require_roles
@@ -22,6 +22,7 @@ from app.schemas.auth_schema         import (
 from app.schemas.base_schema         import IResponseBase
 from app.services.auth_service       import AuthService
 from app.services.permission_service import PermissionService
+from app.services.setting_service    import SettingService
 
 router = APIRouter()
 
@@ -230,6 +231,18 @@ def logout_all(
     )
 
 
+def _build_user_response(session: Session, user: USER_MODEL) -> UserResponse:
+    user_data                      = UserResponse.model_validate(user)
+    avatar_url, cover_url          = SettingService.resolve_user_media_urls(session, user)
+    user_data.avatar_url           = avatar_url
+    user_data.cover_url            = cover_url
+    user_data.permissions          = PermissionService.get_effective_permissions_map(
+        session     = session
+        , role_code = user.role_code
+    )
+    return user_data
+
+
 @router.get(
     "/me"
     , response_model = IResponseBase[UserResponse]
@@ -239,12 +252,7 @@ def me(
     current_user : USER_MODEL = Depends(get_current_user)
     , session    : Session    = Depends(getSession)
 ):
-    user_data             = UserResponse.model_validate(current_user)
-    user_data.permissions = PermissionService.get_effective_permissions_map(
-        session     = session
-        , role_code = current_user.role_code
-    )
-    return IResponseBase(data = user_data)
+    return IResponseBase(data = _build_user_response(session, current_user))
 
 
 @router.put(
@@ -257,20 +265,85 @@ def update_me(
     , current_user : USER_MODEL = Depends(get_current_user)
     , session      : Session    = Depends(getSession)
 ):
-    updated               = AuthService.update_profile(
+    updated = AuthService.update_profile(
         session        = session
         , current_user = current_user
         , payload      = payload
     )
-    user_data             = UserResponse.model_validate(updated)
-    user_data.permissions = PermissionService.get_effective_permissions_map(
-        session     = session
-        , role_code = updated.role_code
-    )
     return IResponseBase(
-        data      = user_data
+        data      = _build_user_response(session, updated)
         , message = "Profile updated successfully"
     )
+
+
+@router.post(
+    "/me/avatar"
+    , response_model = IResponseBase[dict]
+    , summary        = "Upload current user's profile avatar to Cloudflare R2"
+)
+async def upload_my_avatar(
+    file           : UploadFile = File(...)
+    , current_user : USER_MODEL = Depends(get_current_user)
+    , session      : Session    = Depends(getSession)
+):
+    content = await file.read()
+    url = SettingService.upload_user_media(
+        session        = session
+        , user         = current_user
+        , kind         = "avatar"
+        , content      = content
+        , content_type = file.content_type or ""
+        , filename     = file.filename or "avatar.jpg"
+    )
+    return IResponseBase(data = {"avatar_url": url}, message = "Avatar updated")
+
+
+@router.delete(
+    "/me/avatar"
+    , response_model = IResponseBase[dict]
+    , summary        = "Reset current user's profile avatar to default"
+)
+def delete_my_avatar(
+    current_user : USER_MODEL = Depends(get_current_user)
+    , session    : Session    = Depends(getSession)
+):
+    SettingService.delete_user_media(session, current_user, "avatar")
+    return IResponseBase(data = {"avatar_url": None}, message = "Avatar reset")
+
+
+@router.post(
+    "/me/cover"
+    , response_model = IResponseBase[dict]
+    , summary        = "Upload current user's profile cover to Cloudflare R2"
+)
+async def upload_my_cover(
+    file           : UploadFile = File(...)
+    , current_user : USER_MODEL = Depends(get_current_user)
+    , session      : Session    = Depends(getSession)
+):
+    content = await file.read()
+    url = SettingService.upload_user_media(
+        session        = session
+        , user         = current_user
+        , kind         = "cover"
+        , content      = content
+        , content_type = file.content_type or ""
+        , filename     = file.filename or "cover.jpg"
+    )
+    return IResponseBase(data = {"cover_url": url}, message = "Cover updated")
+
+
+@router.delete(
+    "/me/cover"
+    , response_model = IResponseBase[dict]
+    , summary        = "Reset current user's profile cover to default"
+)
+def delete_my_cover(
+    current_user : USER_MODEL = Depends(get_current_user)
+    , session    : Session    = Depends(getSession)
+):
+    SettingService.delete_user_media(session, current_user, "cover")
+    return IResponseBase(data = {"cover_url": None}, message = "Cover reset")
 
 
 @router.post(

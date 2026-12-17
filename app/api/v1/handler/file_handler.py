@@ -1,14 +1,27 @@
+from typing import Dict
+
 from fastapi        import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps.auth_deps    import get_current_user
-from app.core.db               import getSession
-from app.models.data_model     import USER_MODEL
-from app.schemas.base_schema   import IResponseBase
-from app.schemas.report_schema import FileObjectResponse
-from app.services.file_service import FileService
+from app.api.deps.auth_deps       import get_current_user
+from app.core.db                  import getSession
+from app.models.data_model        import USER_MODEL
+from app.schemas.base_schema      import IResponseBase
+from app.schemas.report_schema    import FileObjectResponse
+from app.schemas.setting_schema   import PublicAssetItem
+from app.services.file_service    import FileService
+from app.services.setting_service import SettingService
 
 router = APIRouter()
+
+
+@router.get(
+    "/assets/public"
+    , response_model = IResponseBase[Dict[str, PublicAssetItem]]
+    , summary        = "Get public system assets (branding logos, defaults, guide screenshots)"
+)
+def list_public_assets(session: Session = Depends(getSession)):
+    return IResponseBase(data = SettingService.get_public_assets(session))
 
 
 @router.get(
