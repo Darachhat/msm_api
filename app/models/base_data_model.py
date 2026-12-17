@@ -278,3 +278,15 @@ class DOCTOR_MODEL(Base):
     name_kh      : Mapped[str]           = mapped_column(String(255), nullable=False)
     sex          : Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
     record_order : Mapped[int]           = mapped_column(SmallInteger, nullable=False, default=0)
+
+
+class APP_SETTING_MODEL(Base):
+    """base_data.app_setting — System-wide key-value settings (e.g., idle_timeout_minutes)."""
+
+    __tablename__  = "app_setting"
+    __table_args__ = {"schema": "base_data"}
+
+    id          : Mapped[uuid.UUID]     = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    key         : Mapped[str]           = mapped_column(String(100), nullable=False, unique=True)
+    value       : Mapped[str]           = mapped_column(String(500), nullable=False)
+    description : Mapped[Optional[str]] = mapped_column(Text, nullable=True)

@@ -210,3 +210,11 @@ class DoctorUpdate(BaseModel):
     sex          : Optional[str] = Field(None, pattern = r"^(M|F)$")
     record_order : Optional[int] = Field(None, ge = 0, le = 999)
     status_code  : Optional[str] = None
+
+
+class AppSettingResponse(BaseModel):
+    idle_timeout_minutes : int = Field(2, ge = 0, le = 1440)
+
+
+class AppSettingUpdate(BaseModel):
+    idle_timeout_minutes : int = Field(..., ge = 0, le = 1440)

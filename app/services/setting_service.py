@@ -11,11 +11,13 @@ from app.core.constants         import utc_now_naive
 from app.core.enum              import STATUS_CODE_ENUM, is_admin_role
 from app.core.log               import logger
 from app.core.security          import hash_password
-from app.models.base_data_model import DOCTOR_MODEL, PAYMENT_METHOD_MODEL, REPORT_TYPE_MODEL, ROLE_MODEL, SHIFT_MODEL
+from app.models.base_data_model import APP_SETTING_MODEL, DOCTOR_MODEL, PAYMENT_METHOD_MODEL, REPORT_TYPE_MODEL, ROLE_MODEL, SHIFT_MODEL
 from app.models.data_model      import PATIENT_DISPENSING_MODEL, REFRESH_TOKEN_MODEL, USER_MODEL
 from app.models.track_model     import AUTH_AUDIT_LOG_MODEL
 from app.schemas.setting_schema import (
-    DoctorCreate
+    AppSettingResponse
+    , AppSettingUpdate
+    , DoctorCreate
     , DoctorSettingResponse
     , DoctorUpdate
     , LoginHistoryResponse
@@ -895,3 +897,52 @@ class SettingService:
         session.commit()
         logger.info("SettingService.delete_doctor: deleted", f"code: {row.code}", f"username: {username}")
         return {"id": str(row.id), "deleted": True}
+
+
+    # --- App Settings (base_data.app_setting) ---
+    @staticmethod
+    def get_app_settings(session: Session) -> AppSettingResponse:
+        idle_minutes = 2
+        try:
+            row = (
+                session.query(APP_SETTING_MODEL)
+                .filter(
+                    APP_SETTING_MODEL.key == "idle_timeout_minutes"
+                    , APP_SETTING_MODEL.deleted_datetime.is_(None)
+                )
+                .first()
+            )
+            if row and row.value is not None:
+                parsed = int(row.value)
+                if 0 <= parsed <= 1440:
+                    idle_minutes = parsed
+        except Exception:
+            session.rollback()
+        return AppSettingResponse(idle_timeout_minutes = idle_minutes)
+
+    @staticmethod
+    def update_app_settings(session: Session, payload: AppSettingUpdate, username: str) -> AppSettingResponse:
+        now = utc_now_naive()
+        row = (
+            session.query(APP_SETTING_MODEL)
+            .filter(APP_SETTING_MODEL.key == "idle_timeout_minutes")
+            .first()
+        )
+        if row:
+            row.value            = str(payload.idle_timeout_minutes)
+            row.status_code      = STATUS_CODE_ENUM.ACTIVE.value
+            row.deleted_datetime = None
+            row.deleted_by       = None
+            row.updated_by       = username
+            row.updated_datetime = now
+        else:
+            row = APP_SETTING_MODEL(
+                key          = "idle_timeout_minutes"
+                , value      = str(payload.idle_timeout_minutes)
+                , description = "Auto-logout timeout in minutes after user inactivity (0 = disabled)"
+                , created_by = username
+            )
+            session.add(row)
+        session.commit()
+        logger.info("SettingService.update_app_settings: updated", f"idle_timeout_minutes: {payload.idle_timeout_minutes}", f"username: {username}")
+        return AppSettingResponse(idle_timeout_minutes = payload.idle_timeout_minutes)

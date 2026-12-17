@@ -5,14 +5,16 @@ from uuid     import UUID
 from fastapi        import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps.auth_deps     import require_permission
+from app.api.deps.auth_deps     import get_current_user, require_permission
 from app.core.db                import getSession
 from app.core.enum              import PERMISSION_ACTION_ENUM, SERVICE_MODULE_ENUM
 from app.models.data_model      import USER_MODEL
 from app.schemas.auth_schema    import UserResponse
 from app.schemas.base_schema    import IResponseBase
 from app.schemas.setting_schema import (
-    DoctorCreate
+    AppSettingResponse
+    , AppSettingUpdate
+    , DoctorCreate
     , DoctorSettingResponse
     , DoctorUpdate
     , LoginHistoryResponse
@@ -514,3 +516,32 @@ def delete_doctor(
 ):
     result = SettingService.delete_doctor(session, doctor_id, current_user.username)
     return IResponseBase(data = result, message = "Doctor deleted")
+
+
+# --- App Settings (base_data.app_setting) ---
+@router.get(
+    "/app"
+    , response_model = IResponseBase[AppSettingResponse]
+    , summary        = "Get system-wide app settings (idle timeout, etc.)"
+)
+def get_app_settings(
+    session        : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(get_current_user)
+):
+    return IResponseBase(data = SettingService.get_app_settings(session))
+
+
+@router.put(
+    "/app"
+    , response_model = IResponseBase[AppSettingResponse]
+    , summary        = "Update system-wide app settings"
+)
+def update_app_settings(
+    payload        : AppSettingUpdate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(
+        require_permission(SERVICE_MODULE_ENUM.SETTING.value, PERMISSION_ACTION_ENUM.UPDATE)
+    )
+):
+    res = SettingService.update_app_settings(session, payload, current_user.username)
+    return IResponseBase(data = res, message = "Settings updated")
