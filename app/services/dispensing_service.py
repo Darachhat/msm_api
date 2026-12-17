@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta
 from decimal  import Decimal
 from typing   import Dict, List, Optional, Tuple
-from uuid     import UUID
+from uuid     import UUID, uuid4
 
 from fastapi        import HTTPException, status
 from sqlalchemy     import and_, func, or_
@@ -339,6 +339,45 @@ class DispensingService:
         )
 
 
+    @staticmethod
+    def _resolve_medicines_batch(
+        session : Session
+        , items : List[DispensingItemInput]
+    ) -> List[Tuple[DispensingItemInput, MEDICINE_MODEL]]:
+        ids   = {it.medicine_id for it in items if it.medicine_id}
+        codes = {it.medicine_code for it in items if not it.medicine_id and it.medicine_code}
+        conds = []
+        if ids:
+            conds.append(MEDICINE_MODEL.id.in_(ids))
+        if codes:
+            conds.append(MEDICINE_MODEL.code.in_(codes))
+        meds = (
+            session.query(MEDICINE_MODEL)
+            .filter(MEDICINE_MODEL.deleted_datetime.is_(None), or_(*conds))
+            .all()
+            if conds
+            else []
+        )
+        by_id   = {m.id: m for m in meds}
+        by_code = {m.code: m for m in meds}
+
+        resolved: List[Tuple[DispensingItemInput, MEDICINE_MODEL]] = []
+        for it in items:
+            med = by_id.get(it.medicine_id) if it.medicine_id else by_code.get(it.medicine_code)
+            if not med:
+                logger.warn(
+                    "DispensingService._resolve_medicines_batch: medicine not found"
+                    , f"medicine_id: {it.medicine_id}"
+                    , f"medicine_code: {it.medicine_code}"
+                )
+                raise HTTPException(
+                    status_code = status.HTTP_404_NOT_FOUND
+                    , detail    = f"Medicine not found (id={it.medicine_id}, code={it.medicine_code})."
+                )
+            resolved.append((it, med))
+        return resolved
+
+
     @classmethod
     def record_visit(
         cls
@@ -346,7 +385,7 @@ class DispensingService:
         , payload  : DispensingVisitCreate
         , username : str
     ) -> DispensingResponse:
-        """Atomically record a patient visit's medicines with FEFO batch deduction."""
+        """Atomically record a patient visit's medicines with batched FEFO deduction."""
         patient = (
             session.query(PATIENT_MODEL)
             .filter(
@@ -366,13 +405,8 @@ class DispensingService:
                 , detail    = "Cannot record usage for a discharged patient. Please re-admit the patient first."
             )
 
-        resolved_items: List[Tuple[DispensingItemInput, MEDICINE_MODEL]] = []
-        has_narcotic = False
-        for item_in in payload.items:
-            med = cls._resolve_medicine(session, item_in)
-            if med.is_narcotic:
-                has_narcotic = True
-            resolved_items.append((item_in, med))
+        resolved_items = cls._resolve_medicines_batch(session, payload.items)
+        has_narcotic   = any(med.is_narcotic for _, med in resolved_items)
 
         if has_narcotic and not (payload.doctor_name or "").strip():
             raise HTTPException(
@@ -397,7 +431,8 @@ class DispensingService:
                     , detail    = "Shift not found or inactive."
                 )
 
-        dispense_date = to_naive_utc(payload.dispense_date) or utc_now_naive()
+        now_utc       = utc_now_naive()
+        dispense_date = to_naive_utc(payload.dispense_date) or now_utc
         active_adm    = (
             session.query(PATIENT_ADMISSION_MODEL.id)
             .filter(
@@ -407,9 +442,13 @@ class DispensingService:
             .order_by(PATIENT_ADMISSION_MODEL.admission_no.desc())
             .first()
         )
-        primary_cat   = resolved_items[0][1].category_code
-        record        = PATIENT_DISPENSING_MODEL(
-            patient_id         = patient.id
+
+        # 1. Pre-generate UUIDs to avoid per-item session.flush() round-trips
+        record_id   = uuid4()
+        primary_cat = resolved_items[0][1].category_code
+        record      = PATIENT_DISPENSING_MODEL(
+            id                 = record_id
+            , patient_id       = patient.id
             , admission_id     = active_adm[0] if active_adm else None
             , dispense_date    = dispense_date
             , department_code  = payload.department_code
@@ -424,48 +463,146 @@ class DispensingService:
             , doctor_name      = payload.doctor_name
             , note             = payload.note
             , created_by       = username
+            , created_datetime = now_utc
         )
         session.add(record)
-        session.flush()
 
+        # 2. Batch-fetch all usable DAILY stock batches for all medicines in 1 query
+        unique_med_ids = list({med.id for _, med in resolved_items})
+        today          = date.today()
+        all_batches    = (
+            session.query(STOCK_BATCH_MODEL)
+            .filter(
+                STOCK_BATCH_MODEL.medicine_id.in_(unique_med_ids)
+                , STOCK_BATCH_MODEL.department_code == payload.department_code
+                , STOCK_BATCH_MODEL.stock_scope == "DAILY"
+                , STOCK_BATCH_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , STOCK_BATCH_MODEL.deleted_datetime.is_(None)
+                , STOCK_BATCH_MODEL.remaining_qty > 0
+                , or_(
+                    STOCK_BATCH_MODEL.expire_date.is_(None)
+                    , STOCK_BATCH_MODEL.expire_date >= today
+                )
+            )
+            .order_by(
+                STOCK_BATCH_MODEL.medicine_id.asc()
+                , STOCK_BATCH_MODEL.expire_date.asc().nullslast()
+                , STOCK_BATCH_MODEL.input_date.asc()
+                , STOCK_BATCH_MODEL.created_datetime.asc()
+            )
+            .with_for_update()
+            .all()
+        )
+        batches_by_med: Dict[UUID, List[STOCK_BATCH_MODEL]] = {}
+        for b in all_batches:
+            batches_by_med.setdefault(b.medicine_id, []).append(b)
+
+        # 3. Create line items + FEFO deduction in memory (0 extra SQL round-trips)
+        created_lines   : List[Tuple[PATIENT_DISPENSING_ITEM_MODEL, MEDICINE_MODEL]] = []
+        deducted_by_med : Dict[UUID, Decimal]                                        = {}
         for item_in, med in resolved_items:
-            line = PATIENT_DISPENSING_ITEM_MODEL(
-                dispensing_id    = record.id
+            line_id = uuid4()
+            line    = PATIENT_DISPENSING_ITEM_MODEL(
+                id               = line_id
+                , dispensing_id  = record_id
                 , medicine_id    = med.id
                 , quantity       = item_in.quantity
                 , signature_id   = item_in.signature_id
                 , signature_note = item_in.signature_note
                 , note           = item_in.note or payload.note
                 , created_by     = username
+                , created_datetime = now_utc
             )
             session.add(line)
-            session.flush()
+            created_lines.append((line, med))
 
-            stock_deducted = cls._deduct_fefo(
-                session              = session
-                , department_code    = payload.department_code
-                , med                = med
-                , quantity           = item_in.quantity
-                , dispense_date      = dispense_date
-                , dispensing_item_id = line.id
-                , note               = line.note
-                , username           = username
-            )
-            if stock_deducted > 0:
-                cls._sync_stock_usage(
-                    session           = session
-                    , stock_date      = dispense_date
-                    , department_code = payload.department_code
-                    , medicine_id     = med.id
-                    , delta_qty       = stock_deducted
-                    , username        = username
+            remaining_to_deduct = item_in.quantity
+            for b in batches_by_med.get(med.id, []):
+                if remaining_to_deduct <= 0:
+                    break
+                avail = b.remaining_qty or Decimal("0")
+                take  = min(avail, remaining_to_deduct)
+                if take <= 0:
+                    continue
+                b.remaining_qty    = avail - take
+                b.updated_by       = username
+                b.updated_datetime = now_utc
+                session.add(
+                    STOCK_MOVEMENT_MODEL(
+                        department_code      = payload.department_code
+                        , medicine_id        = med.id
+                        , batch_id           = b.id
+                        , dispensing_item_id = line_id
+                        , stock_scope        = "DAILY"
+                        , movement_type      = "USAGE"
+                        , movement_date      = dispense_date
+                        , quantity           = take
+                        , note               = line.note
+                        , created_by         = username
+                    )
                 )
+                remaining_to_deduct -= take
+
+            if remaining_to_deduct > 0:
+                session.add(
+                    STOCK_BORROW_MODEL(
+                        department_code      = payload.department_code
+                        , medicine_id        = med.id
+                        , dispensing_item_id = line_id
+                        , quantity           = remaining_to_deduct
+                        , borrow_date        = dispense_date
+                        , note               = line.note or "Borrowed / out-of-stock usage"
+                        , created_by         = username
+                    )
+                )
+
+            stock_deducted = item_in.quantity - remaining_to_deduct
+            if stock_deducted > 0:
+                deducted_by_med[med.id] = deducted_by_med.get(med.id, Decimal("0")) + stock_deducted
+
+        # 4. Batch-sync stock_ledger in 1 query for all deducted medicines
+        if deducted_by_med:
+            local_stock_date = utc_to_phnom_penh_date(dispense_date)
+            existing_ledgers = (
+                session.query(STOCK_LEDGER_MODEL)
+                .filter(
+                    STOCK_LEDGER_MODEL.stock_date == local_stock_date
+                    , STOCK_LEDGER_MODEL.department_code == payload.department_code
+                    , STOCK_LEDGER_MODEL.medicine_id.in_(list(deducted_by_med.keys()))
+                )
+                .all()
+            )
+            ledger_by_med = {lg.medicine_id: lg for lg in existing_ledgers}
+            for mid, delta_qty in deducted_by_med.items():
+                ledger = ledger_by_med.get(mid)
+                if not ledger:
+                    session.add(
+                        STOCK_LEDGER_MODEL(
+                            stock_date        = local_stock_date
+                            , department_code = payload.department_code
+                            , medicine_id     = mid
+                            , opening_qty     = Decimal("0")
+                            , added_qty       = Decimal("0")
+                            , used_qty        = max(Decimal("0"), delta_qty)
+                            , remaining_qty   = Decimal("0") - max(Decimal("0"), delta_qty)
+                            , created_by      = username
+                        )
+                    )
+                else:
+                    ledger.used_qty = max(Decimal("0"), (ledger.used_qty or Decimal("0")) + delta_qty)
+                    ledger.remaining_qty = (
+                        (ledger.opening_qty or Decimal("0"))
+                        + (ledger.added_qty or Decimal("0"))
+                        - ledger.used_qty
+                    )
+                    ledger.updated_by       = username
+                    ledger.updated_datetime = now_utc
 
         NotificationService.log(
             session
             , action         = "ADD"
             , entity_type    = "DISPENSING"
-            , entity_id      = record.id
+            , entity_id      = record_id
             , title          = f"Recorded usage for {patient.full_name}"
             , title_kh       = f"បានកត់ត្រាការប្រើប្រាស់ឱសថសម្រាប់ {patient.full_name}"
             , message        = f"{len(resolved_items)} medicine(s) recorded"
@@ -474,13 +611,58 @@ class DispensingService:
         )
         session.commit()
         logger.info(
-            "DispensingService.record_visit: created with FEFO"
-            , f"dispensing_id: {record.id}"
+            "DispensingService.record_visit: created with batched FEFO"
+            , f"dispensing_id: {record_id}"
             , f"patient_id: {patient.id}"
             , f"items_count: {len(resolved_items)}"
             , f"username: {username}"
         )
-        return cls.get_dispensing(session, record.id)
+
+        # 5. Return response directly from in-memory objects (no post-commit re-query)
+        return DispensingResponse(
+            id                      = record_id
+            , patient_id            = patient.id
+            , admission_id          = record.admission_id
+            , dispense_date         = dispense_date
+            , department_code       = payload.department_code
+            , category_code         = primary_cat
+            , patient_no            = record.patient_no
+            , patient_name          = patient.full_name
+            , patient_is_discharged = False
+            , age                   = patient.age
+            , sex                   = patient.sex
+            , diagnostic            = patient.diagnostic
+            , address_province      = patient.pob_province
+            , shift_code            = shift_code
+            , payment_code          = payload.payment_code
+            , doctor_name           = payload.doctor_name
+            , duty_chief_name       = record.duty_chief_name
+            , prepared_by_name      = record.prepared_by_name
+            , note                  = payload.note
+            , is_auto_assigned      = False
+            , auto_confirmed        = False
+            , created_by            = username
+            , created_by_name       = username
+            , status_code           = STATUS_CODE_ENUM.ACTIVE.value
+            , created_datetime      = now_utc
+            , items                 = [
+                DispensingItemResponse(
+                    id               = line.id
+                    , medicine_id    = med.id
+                    , medicine_code  = med.code
+                    , medicine_name  = med.name
+                    , form_code      = med.form_code
+                    , dosage         = med.dosage
+                    , category_code  = med.category_code
+                    , is_narcotic    = bool(med.is_narcotic)
+                    , quantity       = line.quantity
+                    , signature_id   = line.signature_id
+                    , signature_note = line.signature_note
+                    , note           = line.note
+                )
+                for line, med in created_lines
+            ]
+        )
 
 
     @classmethod
