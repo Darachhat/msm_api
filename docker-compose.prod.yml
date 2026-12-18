@@ -9,9 +9,14 @@ services:
     env_file: .env
     volumes:
       - ./logs:/workspace/logs
+      - ./app:/workspace/app:ro
+      - ./main.py:/workspace/main.py:ro
   front:
-    build: ../front
+    image: nginx:1.27-alpine
     restart: unless-stopped
     depends_on: [api]
+    volumes:
+      - ../front/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ../front/dist:/usr/share/nginx/html:ro
     ports:
       - "127.0.0.1:18457:80"   # host nginx proxies to this

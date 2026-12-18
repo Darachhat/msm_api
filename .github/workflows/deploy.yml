@@ -8,47 +8,107 @@ on:
       - '.gitignore'
       - '.dockerignore'
       - 'ansible/**'
-      - '.github/**'
   pull_request:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: deploy-api-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
+  test-and-deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: pip
-      - run: pip install -r requirements.txt pytest
-      - run: python -m compileall -q app main.py
-      - run: python -c "from main import app; print('routes:', len(app.routes))"
-      - run: pytest -q
 
-  deploy:
-    needs: test
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Deploy via SSH
-        uses: appleboy/ssh-action@v1.2.0
-        with:
-          host: ${{ vars.SERVER_IP || secrets.SERVER_IP }}
-          username: ${{ vars.SERVERUSER || vars.SERVER_USER || secrets.SERVERUSER || secrets.SERVER_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          script: |
-            set -e
-            cd /var/www/medicines/api
-            git pull origin main
-            if [ -f /var/www/medicines/docker-compose.prod.yml ]; then
-              cd /var/www/medicines && docker compose -f docker-compose.prod.yml up -d --no-deps --build api
-            elif [ -f /var/www/medicines/docker-compose.yml ]; then
-              cd /var/www/medicines && docker compose -f docker-compose.yml up -d --no-deps --build api
-            elif [ -f /var/www/medicines/compose.yml ]; then
-              cd /var/www/medicines && docker compose -f compose.yml up -d --no-deps --build api
+      - name: Install dependencies
+        run: pip install -r requirements.txt pytest
+
+      - name: Compile check
+        run: python -m compileall -q app main.py
+
+      - name: Import check
+        run: python -c "from main import app; print('routes:', len(app.routes))"
+
+      - name: Run unit tests
+        run: pytest -q
+
+      - name: Detect Docker/dependency changes
+        id: changes
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || ! git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            echo "need_build=true" >> "$GITHUB_OUTPUT"
+            echo "compose_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            CHANGED=$(git diff --name-only HEAD~1 HEAD)
+            if echo "$CHANGED" | grep -Eq '^(Dockerfile|requirements\.txt)$'; then
+              echo "need_build=true" >> "$GITHUB_OUTPUT"
             else
-              cd /var/www/medicines/api && docker compose -f docker-compose.prod.yml up -d --no-deps --build api
+              echo "need_build=false" >> "$GITHUB_OUTPUT"
             fi
-            docker image prune -f
+            if echo "$CHANGED" | grep -Eq '^docker-compose\.prod\.yml$'; then
+              echo "compose_changed=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "compose_changed=false" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Deploy via SSH (conditional rebuild vs fast restart)
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        env:
+          SERVER_IP: ${{ vars.SERVER_IP || secrets.SERVER_IP }}
+          SERVER_USER: ${{ vars.SERVERUSER || vars.SERVER_USER || secrets.SERVERUSER || secrets.SERVER_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          NEED_BUILD: ${{ steps.changes.outputs.need_build }}
+          COMPOSE_CHANGED: ${{ steps.changes.outputs.compose_changed }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          SSH_OPTS="-i ~/.ssh/id_deploy -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15"
+
+          ssh $SSH_OPTS "$SERVER_USER@$SERVER_IP" "NEED_BUILD='$NEED_BUILD' COMPOSE_CHANGED='$COMPOSE_CHANGED' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /var/www/medicines/api
+          git pull origin main
+
+          COMPOSE_DIR="/var/www/medicines/api"
+          COMPOSE_FILE="docker-compose.prod.yml"
+          if [ -f /var/www/medicines/docker-compose.prod.yml ]; then
+            COMPOSE_DIR="/var/www/medicines"
+          elif [ -f /var/www/medicines/docker-compose.yml ]; then
+            COMPOSE_DIR="/var/www/medicines"
+            COMPOSE_FILE="docker-compose.yml"
+          elif [ -f /var/www/medicines/compose.yml ]; then
+            COMPOSE_DIR="/var/www/medicines"
+            COMPOSE_FILE="compose.yml"
+          fi
+
+          cd "$COMPOSE_DIR"
+          CID=$(docker compose -f "$COMPOSE_FILE" ps -q api || true)
+          HAS_MOUNT="false"
+          if [ -n "$CID" ] && docker inspect "$CID" --format '{{range .Mounts}}{{.Destination}} {{end}}' | grep -q '/workspace/app'; then
+            HAS_MOUNT="true"
+          fi
+
+          if [ "$NEED_BUILD" = "true" ]; then
+            echo "Dockerfile or requirements.txt changed — rebuilding api image..."
+            docker compose -f "$COMPOSE_FILE" up -d --no-deps --build api
+          elif [ "$HAS_MOUNT" != "true" ] || [ "$COMPOSE_CHANGED" = "true" ]; then
+            echo "Updating api container mounts/config..."
+            docker compose -f "$COMPOSE_FILE" up -d --no-deps api
+          else
+            echo "Only Python code changed — fast restarting api (~2s)..."
+            docker compose -f "$COMPOSE_FILE" restart api
+          fi
+          REMOTE
