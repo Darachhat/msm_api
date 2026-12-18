@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 from decimal  import Decimal
 from typing   import Dict, List, Optional
+import unicodedata
 from uuid     import UUID
 
 from sqlalchemy     import and_, or_
@@ -38,6 +39,15 @@ from app.schemas.report_schema     import (
 from app.services.dispensing_service import DispensingService
 
 _WRITEOFF_TYPES = frozenset({"EXPIRED", "DAMAGED", "ADJUSTMENT"})
+
+
+def _med_name_sort_key(med: MEDICINE_MODEL):
+    raw = (med.name or "").strip()
+    folded = "".join(
+        ch for ch in unicodedata.normalize("NFKD", raw)
+        if not unicodedata.combining(ch)
+    ).lower()
+    return (folded, raw.lower(), (med.dosage or "").strip().lower(), (med.form_code or "").lower())
 
 
 def _apply_med_tabs(query, tabs: Optional[str]):
@@ -91,7 +101,7 @@ class ReportDataService:
             .filter(MEDICINE_MODEL.deleted_datetime.is_(None))
         )
         med_q = _apply_med_tabs(med_q, tabs)
-        meds  = med_q.order_by(MEDICINE_MODEL.sort_order, MEDICINE_MODEL.name).all()
+        meds  = sorted(med_q.all(), key = _med_name_sort_key)
         med_ids = [m.id for m in meds]
 
         num_days = max(0, (end_date - start_date).days) + 1
@@ -400,7 +410,7 @@ class ReportDataService:
             )
         )
         med_q    = _apply_med_tabs(med_q, tabs)
-        all_meds = med_q.order_by(MEDICINE_MODEL.sort_order, MEDICINE_MODEL.name).all()
+        all_meds = sorted(med_q.all(), key = _med_name_sort_key)
         med_by_id: Dict[UUID, MEDICINE_MODEL] = {m.id: m for m in all_meds}
 
         item_q = (
@@ -478,7 +488,7 @@ class ReportDataService:
                 if mid not in med_by_id:
                     col_meds.append(m)
         else:
-            col_meds = sorted(used_med_map.values(), key = lambda x: (x.sort_order or 0, x.name))
+            col_meds = sorted(used_med_map.values(), key = _med_name_sort_key)
 
         return DailySheetReportResponse(
             start_date = start_date
@@ -588,7 +598,7 @@ class ReportDataService:
         report_items: List[MedicineUsageReportItem] = []
         for entry in sorted(
             grouped.values()
-            , key = lambda x: (x["medicine"].sort_order or 0, x["medicine"].name)
+            , key = lambda x: _med_name_sort_key(x["medicine"])
         ):
             p_list = sorted(entry["patients"].values(), key = lambda p: p.quantity, reverse = True)
             report_items.append(
