@@ -813,13 +813,13 @@ class TelegramAuthService:
         login_rate_limiter.reset(f"tg_otp:phone:{norm_phone}")
 
         AuthService._record_login(
-            session        = session
-            , username     = user.username
-            , login_status = "SUCCESS"
-            , user_id      = user.id
-            , ip_address   = ip_address
-            , user_agent   = user_agent
-            , detail       = "Telegram OTP login"
+            session          = session
+            , username       = user.username
+            , login_status   = "SUCCESS"
+            , user_id        = user.id
+            , ip_address     = ip_address
+            , user_agent     = user_agent
+            , failure_reason = "Telegram OTP login"
         )
         token_data, raw_refresh, _ = AuthService._issue_session_tokens(
             session      = session
@@ -1034,13 +1034,13 @@ class TelegramAuthService:
         user.last_login_datetime = now
 
         AuthService._record_login(
-            session        = session
-            , username     = user.username
-            , login_status = "SUCCESS"
-            , user_id      = user.id
-            , ip_address   = ip_address
-            , user_agent   = user_agent
-            , detail       = "Telegram OIDC SSO login"
+            session          = session
+            , username       = user.username
+            , login_status   = "SUCCESS"
+            , user_id        = user.id
+            , ip_address     = ip_address
+            , user_agent     = user_agent
+            , failure_reason = "Telegram OIDC SSO login"
         )
         token_data, raw_refresh, _ = AuthService._issue_session_tokens(
             session      = session
@@ -1156,13 +1156,13 @@ class TelegramAuthService:
         user.last_login_datetime = now
 
         AuthService._record_login(
-            session        = session
-            , username     = user.username
-            , login_status = "SUCCESS"
-            , user_id      = user.id
-            , ip_address   = ip_address
-            , user_agent   = user_agent
-            , detail       = "Telegram Mini App login"
+            session          = session
+            , username       = user.username
+            , login_status   = "SUCCESS"
+            , user_id        = user.id
+            , ip_address     = ip_address
+            , user_agent     = user_agent
+            , failure_reason = "Telegram Mini App login"
         )
         token_data, raw_refresh, _ = AuthService._issue_session_tokens(
             session      = session

@@ -139,6 +139,11 @@ async def validation_exception_handler(request: Request, exception: RequestValid
 async def general_exception_handler(request: Request, exception: Exception):
     """Catch all unhandled exceptions and log with full traceback."""
     from app.services.telegram_messenger import TelegramMessenger
+    client_ip = (
+        request.headers.get("x-real-ip")
+        or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        or (request.client.host if request.client else "unknown")
+    )
     TelegramMessenger.notify(
         event_key = "SYSTEM_ERRORS"
         , title   = f"Unhandled 500: {type(exception).__name__}"
@@ -148,7 +153,7 @@ async def general_exception_handler(request: Request, exception: Exception):
             "Method"  : request.method
             , "Path"  : request.url.path
             , "Error" : f"{type(exception).__name__}: {str(exception)[:240]}"
-            , "Client": request.client.host if request.client else "unknown"
+            , "Client": client_ip
         }
     )
     return await LogMiddleware.unhandled_exception(request=request, exception=exception)
