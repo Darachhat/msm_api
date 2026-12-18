@@ -348,3 +348,40 @@ class RESPONSE_MESSAGE_MODEL(Base):
     message_en    : Mapped[str]           = mapped_column(Text, nullable=False)
     match_pattern : Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     description   : Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class UI_STYLE_MODEL(Base):
+    """base_data.ui_style — DB-managed UI color & sidebar themes."""
+
+    __tablename__  = "ui_style"
+    __table_args__ = {"schema": "base_data"}
+
+    id            : Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    code          : Mapped[str]       = mapped_column(String(50), nullable=False, unique=True)
+    name_km       : Mapped[str]       = mapped_column(String(120), nullable=False)
+    name_en       : Mapped[str]       = mapped_column(String(120), nullable=False)
+    sidebar_bg    : Mapped[str]       = mapped_column(String(255), nullable=False)
+    light_sidebar : Mapped[bool]      = mapped_column(Boolean, nullable=False, default=False)
+    page_bg       : Mapped[str]       = mapped_column(Text, nullable=False)
+    primary_color : Mapped[str]       = mapped_column(String(30), nullable=False, default="#1D2971")
+    primary_hover : Mapped[str]       = mapped_column(String(30), nullable=False, default="#1e40af")
+    accent_color  : Mapped[str]       = mapped_column(String(30), nullable=False, default="#DDAD01")
+    tint_color    : Mapped[str]       = mapped_column(String(30), nullable=False, default="#eff6ff")
+    is_glass      : Mapped[bool]      = mapped_column(Boolean, nullable=False, default=False)
+    record_order  : Mapped[int]       = mapped_column(SmallInteger, nullable=False, default=0)
+
+
+class UI_FONT_MODEL(Base):
+    """base_data.ui_font — DB-managed Khmer/Latin UI font catalog."""
+
+    __tablename__  = "ui_font"
+    __table_args__ = {"schema": "base_data"}
+
+    id             : Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    code           : Mapped[str]       = mapped_column(String(60), nullable=False, unique=True)
+    name           : Mapped[str]       = mapped_column(String(120), nullable=False)
+    desc_km        : Mapped[str]       = mapped_column(String(255), nullable=False, default="")
+    desc_en        : Mapped[str]       = mapped_column(String(255), nullable=False, default="")
+    css_family     : Mapped[str]       = mapped_column(String(255), nullable=False)
+    is_recommended : Mapped[bool]      = mapped_column(Boolean, nullable=False, default=False)
+    record_order   : Mapped[int]       = mapped_column(SmallInteger, nullable=False, default=0)

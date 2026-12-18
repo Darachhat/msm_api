@@ -229,9 +229,9 @@ class AppSettingUpdate(BaseModel):
     idle_timeout_minutes : Optional[int] = Field(None, ge = 0, le = 1440)
     default_lang         : Optional[str] = Field(None, pattern = r"^(km|en)$")
     default_theme        : Optional[str] = Field(None, pattern = r"^(light|system|dark)$")
-    default_style        : Optional[str] = Field(None, pattern = r"^(white|navy|navy-glass|ocean|sand|sky|sky-glass|aurora|emerald|slate)$")
+    default_style        : Optional[str] = Field(None, pattern = r"^[a-z0-9][a-z0-9_-]{0,49}$")
     default_font_size    : Optional[str] = Field(None, pattern = r"^(xs|sm|md|lg)$")
-    default_font_family  : Optional[str] = Field(None, pattern = r"^(noto-sans-khmer|kantumruy-pro|battambang|hanuman|koulen|noto-serif-khmer)$")
+    default_font_family  : Optional[str] = Field(None, pattern = r"^[a-z0-9][a-z0-9_-]{0,59}$")
     default_menu_type    : Optional[str] = Field(None, pattern = r"^(compact|expanded|top)$")
     default_table_layout : Optional[str] = Field(None, pattern = r"^(classic|compact)$")
 
@@ -345,3 +345,92 @@ class ResponseMessageUpdate(BaseModel):
     match_pattern : Optional[str] = Field(None, max_length = 255)
     description   : Optional[str] = None
     status_code   : Optional[str] = None
+
+
+class UIStyleResponse(BaseModel):
+    id            : Optional[UUID] = None
+    code          : str
+    name_km       : str
+    name_en       : str
+    sidebar_bg    : str
+    light_sidebar : bool           = False
+    page_bg       : str
+    primary_color : str            = "#1D2971"
+    primary_hover : str            = "#1e40af"
+    accent_color  : str            = "#DDAD01"
+    tint_color    : str            = "#eff6ff"
+    is_glass      : bool           = False
+    record_order  : int            = 0
+    status_code   : str            = "ACTIVE"
+
+    model_config = ConfigDict(from_attributes = True)
+
+
+class UIStyleCreate(BaseModel):
+    code          : str  = Field(..., min_length = 2, max_length = 50, pattern = r"^[a-z0-9][a-z0-9_-]{1,49}$")
+    name_km       : str  = Field(..., min_length = 1, max_length = 120)
+    name_en       : str  = Field(..., min_length = 1, max_length = 120)
+    sidebar_bg    : str  = Field(..., min_length = 1, max_length = 255)
+    light_sidebar : bool = False
+    page_bg       : str  = Field(..., min_length = 1)
+    primary_color : str  = Field("#1D2971", min_length = 3, max_length = 30)
+    primary_hover : str  = Field("#1e40af", min_length = 3, max_length = 30)
+    accent_color  : str  = Field("#DDAD01", min_length = 3, max_length = 30)
+    tint_color    : str  = Field("#eff6ff", min_length = 3, max_length = 30)
+    is_glass      : bool = False
+    record_order  : int  = Field(0, ge = 0, le = 999)
+
+
+class UIStyleUpdate(BaseModel):
+    name_km       : Optional[str]  = Field(None, min_length = 1, max_length = 120)
+    name_en       : Optional[str]  = Field(None, min_length = 1, max_length = 120)
+    sidebar_bg    : Optional[str]  = Field(None, min_length = 1, max_length = 255)
+    light_sidebar : Optional[bool] = None
+    page_bg       : Optional[str]  = Field(None, min_length = 1)
+    primary_color : Optional[str]  = Field(None, min_length = 3, max_length = 30)
+    primary_hover : Optional[str]  = Field(None, min_length = 3, max_length = 30)
+    accent_color  : Optional[str]  = Field(None, min_length = 3, max_length = 30)
+    tint_color    : Optional[str]  = Field(None, min_length = 3, max_length = 30)
+    is_glass      : Optional[bool] = None
+    record_order  : Optional[int]  = Field(None, ge = 0, le = 999)
+    status_code   : Optional[str]  = None
+
+
+class UIFontResponse(BaseModel):
+    id             : Optional[UUID] = None
+    code           : str
+    name           : str
+    desc_km        : str            = ""
+    desc_en        : str            = ""
+    css_family     : str
+    is_recommended : bool           = False
+    record_order   : int            = 0
+    status_code    : str            = "ACTIVE"
+
+    model_config = ConfigDict(from_attributes = True)
+
+
+class UIFontCreate(BaseModel):
+    code           : str  = Field(..., min_length = 2, max_length = 60, pattern = r"^[a-z0-9][a-z0-9_-]{1,59}$")
+    name           : str  = Field(..., min_length = 1, max_length = 120)
+    desc_km        : str  = Field("", max_length = 255)
+    desc_en        : str  = Field("", max_length = 255)
+    css_family     : str  = Field(..., min_length = 1, max_length = 255)
+    is_recommended : bool = False
+    record_order   : int  = Field(0, ge = 0, le = 999)
+
+
+class UIFontUpdate(BaseModel):
+    name           : Optional[str]  = Field(None, min_length = 1, max_length = 120)
+    desc_km        : Optional[str]  = Field(None, max_length = 255)
+    desc_en        : Optional[str]  = Field(None, max_length = 255)
+    css_family     : Optional[str]  = Field(None, min_length = 1, max_length = 255)
+    is_recommended : Optional[bool] = None
+    record_order   : Optional[int]  = Field(None, ge = 0, le = 999)
+    status_code    : Optional[str]  = None
+
+
+class UIConfigResponse(BaseModel):
+    defaults : AppSettingResponse
+    styles   : List[UIStyleResponse]
+    fonts    : List[UIFontResponse]

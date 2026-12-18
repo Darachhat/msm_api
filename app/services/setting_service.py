@@ -22,6 +22,8 @@ from app.models.base_data_model import (
     , SHIFT_MODEL
     , STORAGE_ACCOUNT_MODEL
     , SYSTEM_ASSET_MODEL
+    , UI_FONT_MODEL
+    , UI_STYLE_MODEL
 )
 from app.models.data_model      import FILE_OBJECT_MODEL, PATIENT_DISPENSING_MODEL, REFRESH_TOKEN_MODEL, USER_MODEL
 from app.models.track_model     import AUTH_AUDIT_LOG_MODEL
@@ -51,6 +53,13 @@ from app.schemas.setting_schema import (
     , StorageAccountTestResult
     , StorageAccountUpdate
     , SystemAssetResponse
+    , UIConfigResponse
+    , UIFontCreate
+    , UIFontResponse
+    , UIFontUpdate
+    , UIStyleCreate
+    , UIStyleResponse
+    , UIStyleUpdate
     , UserCreateByAdmin
     , UserUpdateByAdmin
 )
@@ -978,13 +987,16 @@ class SettingService:
         except (ValueError, TypeError):
             pass
 
+        valid_styles = {s.code for s in cls.list_ui_styles(session, include_inactive = False)}
+        valid_fonts  = {f.code for f in cls.list_ui_fonts(session, include_inactive = False)}
+
         return AppSettingResponse(
             idle_timeout_minutes   = idle_minutes
             , default_lang         = vals["default_lang"] if vals["default_lang"] in ("km", "en") else "km"
             , default_theme        = vals["default_theme"] if vals["default_theme"] in ("light", "system", "dark") else "light"
-            , default_style        = vals["default_style"] if vals["default_style"] in ("white", "navy", "navy-glass", "ocean", "sand", "sky", "sky-glass", "aurora", "emerald", "slate") else "white"
+            , default_style        = vals["default_style"] if vals["default_style"] in valid_styles else "white"
             , default_font_size    = vals["default_font_size"] if vals["default_font_size"] in ("xs", "sm", "md", "lg") else "md"
-            , default_font_family  = vals["default_font_family"] if vals["default_font_family"] in ("noto-sans-khmer", "kantumruy-pro", "battambang", "hanuman", "koulen", "noto-serif-khmer") else "kantumruy-pro"
+            , default_font_family  = vals["default_font_family"] if vals["default_font_family"] in valid_fonts else "kantumruy-pro"
             , default_menu_type    = vals["default_menu_type"] if vals["default_menu_type"] in ("compact", "expanded", "top") else "expanded"
             , default_table_layout = vals["default_table_layout"] if vals["default_table_layout"] in ("classic", "compact") else "classic"
         )
@@ -993,6 +1005,14 @@ class SettingService:
     def update_app_settings(cls, session: Session, payload: AppSettingUpdate, username: str) -> AppSettingResponse:
         now  = utc_now_naive()
         data = payload.model_dump(exclude_unset = True)
+        if "default_style" in data and data["default_style"]:
+            valid_styles = {s.code for s in cls.list_ui_styles(session, include_inactive = False)}
+            if data["default_style"] not in valid_styles:
+                raise HTTPException(status_code = status.HTTP_400_BAD_REQUEST, detail = "Invalid UI style code.")
+        if "default_font_family" in data and data["default_font_family"]:
+            valid_fonts = {f.code for f in cls.list_ui_fonts(session, include_inactive = False)}
+            if data["default_font_family"] not in valid_fonts:
+                raise HTTPException(status_code = status.HTTP_400_BAD_REQUEST, detail = "Invalid UI font code.")
         for key, value in data.items():
             if value is None or key not in cls._APP_SETTING_META:
                 continue
@@ -1583,6 +1603,207 @@ class SettingService:
         session.commit()
         ResponseMessageService.invalidate_cache()
         return {"id": str(row.id), "deleted": True}
+
+
+    # --- UI Styles & Fonts (base_data.ui_style, base_data.ui_font) ---
+    _FALLBACK_UI_STYLES: List[dict] = [
+        {"code": "white", "name_km": "ស ស្អាត (លំនាំដើម)", "name_en": "Clean White (Default)", "sidebar_bg": "#ffffff", "light_sidebar": True, "page_bg": "#f1f5f9", "primary_color": "#1D2971", "primary_hover": "#1e40af", "accent_color": "#1D2971", "tint_color": "#eff6ff", "is_glass": False, "record_order": 1},
+        {"code": "navy", "name_km": "ខៀវចាស់", "name_en": "Navy", "sidebar_bg": "#1D2971", "light_sidebar": False, "page_bg": "#e9eff6", "primary_color": "#1D2971", "primary_hover": "#1e40af", "accent_color": "#DDAD01", "tint_color": "#eff6ff", "is_glass": False, "record_order": 2},
+        {"code": "navy-glass", "name_km": "លំនាំដើម កញ្ចក់", "name_en": "Default Glass", "sidebar_bg": "rgba(16, 45, 113, 0.8)", "light_sidebar": False, "page_bg": "radial-gradient(circle at 80% 18%, rgba(147, 197, 253, 0.55), transparent 55%), radial-gradient(circle at 20% 85%, rgba(253, 230, 138, 0.35), transparent 55%), #e9eff6", "primary_color": "#1D2971", "primary_hover": "#1e40af", "accent_color": "#DDAD01", "tint_color": "#eff6ff", "is_glass": True, "record_order": 3},
+        {"code": "ocean", "name_km": "សមុទ្រ", "name_en": "Ocean", "sidebar_bg": "#092242", "light_sidebar": False, "page_bg": "#e8f2f8", "primary_color": "#0F5E78", "primary_hover": "#0b4a5e", "accent_color": "#38BDF8", "tint_color": "#edf7fa", "is_glass": False, "record_order": 4},
+        {"code": "sand", "name_km": "ខ្សាច់", "name_en": "Sand", "sidebar_bg": "#3D3025", "light_sidebar": False, "page_bg": "#f5f1ea", "primary_color": "#7C5C3E", "primary_hover": "#644930", "accent_color": "#D4A359", "tint_color": "#f7f3ec", "is_glass": False, "record_order": 5},
+        {"code": "sky", "name_km": "ពន្លឺមេឃ", "name_en": "Sky Glow", "sidebar_bg": "#272953", "light_sidebar": False, "page_bg": "radial-gradient(circle at 85% 20%, rgba(165, 180, 252, 0.5), transparent 55%), radial-gradient(circle at 25% 85%, rgba(251, 207, 232, 0.45), transparent 55%), #eef2ff", "primary_color": "#4338CA", "primary_hover": "#3730a3", "accent_color": "#818CF8", "tint_color": "#eef2ff", "is_glass": False, "record_order": 6},
+        {"code": "sky-glass", "name_km": "ពន្លឺមេឃ កញ្ចក់", "name_en": "Sky Glass", "sidebar_bg": "rgba(43, 49, 89, 0.74)", "light_sidebar": False, "page_bg": "radial-gradient(circle at 25% 20%, rgba(125, 211, 252, 0.5), transparent 50%), radial-gradient(circle at 80% 75%, rgba(244, 114, 182, 0.35), transparent 55%), #eff6ff", "primary_color": "#3B4A8B", "primary_hover": "#2d3a70", "accent_color": "#60A5FA", "tint_color": "#eff6ff", "is_glass": True, "record_order": 7},
+        {"code": "aurora", "name_km": "ឥន្ទធនូ", "name_en": "Aurora", "sidebar_bg": "linear-gradient(180deg, #7c3a58 0%, #3d4870 100%)", "light_sidebar": False, "page_bg": "radial-gradient(circle at 75% 15%, rgba(253, 186, 116, 0.45), transparent 50%), radial-gradient(circle at 25% 80%, rgba(103, 232, 249, 0.4), transparent 55%), #f5f3ff", "primary_color": "#83385A", "primary_hover": "#6b2b48", "accent_color": "#F59E0B", "tint_color": "#fdf2f8", "is_glass": True, "record_order": 8},
+        {"code": "emerald", "name_km": "ព្រៃឈើ", "name_en": "Forest", "sidebar_bg": "#14452F", "light_sidebar": False, "page_bg": "#e9f3ee", "primary_color": "#166534", "primary_hover": "#14532d", "accent_color": "#34D399", "tint_color": "#ecfdf5", "is_glass": False, "record_order": 9},
+        {"code": "slate", "name_km": "ថ្មរលោង", "name_en": "Slate", "sidebar_bg": "#1E293B", "light_sidebar": False, "page_bg": "#eef2f6", "primary_color": "#334155", "primary_hover": "#1e293b", "accent_color": "#94A3B8", "tint_color": "#f1f5f9", "is_glass": False, "record_order": 10},
+    ]
+
+    _FALLBACK_UI_FONTS: List[dict] = [
+        {"code": "noto-sans-khmer", "name": "Noto Sans Khmer", "desc_km": "ទំនើប ស្អាត និងវិជ្ជាជីវៈ (ណែនាំ)", "desc_en": "Modern, clean, professional", "css_family": "'Noto Sans Khmer', sans-serif", "is_recommended": True, "record_order": 1},
+        {"code": "kantumruy-pro", "name": "Kantumruy Pro", "desc_km": "ទំនើប និងស្រស់ស្អាត សាកសមសម្រាប់ផ្ទាំងគ្រប់គ្រង", "desc_en": "Modern & elegant for UI and dashboards", "css_family": "'Kantumruy Pro', sans-serif", "is_recommended": False, "record_order": 2},
+        {"code": "battambang", "name": "Battambang", "desc_km": "ងាយស្រួលអាន សាកសមសម្រាប់ឯកសារ និងគេហទំព័រ", "desc_en": "Readable & friendly for documents", "css_family": "'Battambang', sans-serif", "is_recommended": False, "record_order": 3},
+        {"code": "hanuman", "name": "Hanuman", "desc_km": "រចនាប័ទ្មបុរាណផ្លូវការ សាកសមសម្រាប់ឯកសារផ្លូវការ", "desc_en": "Traditional serif for formal documents", "css_family": "'Hanuman', serif", "is_recommended": False, "record_order": 4},
+        {"code": "koulen", "name": "Koulen", "desc_km": "អក្សរដិតធំ សាកសមសម្រាប់ចំណងជើង", "desc_en": "Bold display style for headings", "css_family": "'Koulen', sans-serif", "is_recommended": False, "record_order": 5},
+        {"code": "noto-serif-khmer", "name": "Noto Serif Khmer", "desc_km": "រចនាប័ទ្ម Serif ស្រស់ស្អាត និងផ្លូវការ", "desc_en": "Elegant serif for formal content", "css_family": "'Noto Serif Khmer', serif", "is_recommended": False, "record_order": 6},
+    ]
+
+    @classmethod
+    def list_ui_styles(cls, session: Session, include_inactive: bool = True) -> List[UIStyleResponse]:
+        try:
+            q = session.query(UI_STYLE_MODEL).filter(UI_STYLE_MODEL.deleted_datetime.is_(None))
+            if not include_inactive:
+                q = q.filter(UI_STYLE_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value)
+            rows = q.order_by(UI_STYLE_MODEL.record_order.asc(), UI_STYLE_MODEL.created_datetime.asc()).all()
+            if rows:
+                return [UIStyleResponse.model_validate(r) for r in rows]
+        except Exception:
+            session.rollback()
+        return [UIStyleResponse(**item) for item in cls._FALLBACK_UI_STYLES]
+
+    @classmethod
+    def create_ui_style(cls, session: Session, payload: UIStyleCreate, username: str) -> UIStyleResponse:
+        code = payload.code.strip().lower()
+        existing = session.query(UI_STYLE_MODEL).filter(UI_STYLE_MODEL.code == code).first()
+        if existing and existing.deleted_datetime is None:
+            raise HTTPException(status_code = status.HTTP_409_CONFLICT, detail = "UI style code already exists.")
+        if existing:
+            for field, val in payload.model_dump(exclude = {"code"}).items():
+                setattr(existing, field, val.strip() if isinstance(val, str) else val)
+            existing.status_code      = STATUS_CODE_ENUM.ACTIVE.value
+            existing.deleted_datetime = None
+            existing.deleted_by       = None
+            existing.updated_by       = username
+            existing.updated_datetime = utc_now_naive()
+            session.commit()
+            session.refresh(existing)
+            return UIStyleResponse.model_validate(existing)
+        row = UI_STYLE_MODEL(
+            code            = code
+            , name_km       = payload.name_km.strip()
+            , name_en       = payload.name_en.strip()
+            , sidebar_bg    = payload.sidebar_bg.strip()
+            , light_sidebar = payload.light_sidebar
+            , page_bg       = payload.page_bg.strip()
+            , primary_color = payload.primary_color.strip()
+            , primary_hover = payload.primary_hover.strip()
+            , accent_color  = payload.accent_color.strip()
+            , tint_color    = payload.tint_color.strip()
+            , is_glass      = payload.is_glass
+            , record_order  = payload.record_order
+            , status_code   = STATUS_CODE_ENUM.ACTIVE.value
+            , created_by    = username
+        )
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return UIStyleResponse.model_validate(row)
+
+    @staticmethod
+    def update_ui_style(session: Session, style_id: UUID, payload: UIStyleUpdate, username: str) -> UIStyleResponse:
+        row = (
+            session.query(UI_STYLE_MODEL)
+            .filter(UI_STYLE_MODEL.id == style_id, UI_STYLE_MODEL.deleted_datetime.is_(None))
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "UI style not found.")
+        for field, value in payload.model_dump(exclude_unset = True).items():
+            if isinstance(value, str):
+                value = value.strip()
+            if field == "status_code" and value not in (STATUS_CODE_ENUM.ACTIVE.value, STATUS_CODE_ENUM.INACTIVE.value):
+                continue
+            setattr(row, field, value)
+        row.updated_by       = username
+        row.updated_datetime = utc_now_naive()
+        session.commit()
+        session.refresh(row)
+        return UIStyleResponse.model_validate(row)
+
+    @staticmethod
+    def delete_ui_style(session: Session, style_id: UUID, username: str) -> dict:
+        row = (
+            session.query(UI_STYLE_MODEL)
+            .filter(UI_STYLE_MODEL.id == style_id, UI_STYLE_MODEL.deleted_datetime.is_(None))
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "UI style not found.")
+        row.status_code      = STATUS_CODE_ENUM.DELETED.value
+        row.deleted_by       = username
+        row.deleted_datetime = utc_now_naive()
+        session.commit()
+        return {"id": str(row.id), "deleted": True}
+
+    @classmethod
+    def list_ui_fonts(cls, session: Session, include_inactive: bool = True) -> List[UIFontResponse]:
+        try:
+            q = session.query(UI_FONT_MODEL).filter(UI_FONT_MODEL.deleted_datetime.is_(None))
+            if not include_inactive:
+                q = q.filter(UI_FONT_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value)
+            rows = q.order_by(UI_FONT_MODEL.record_order.asc(), UI_FONT_MODEL.created_datetime.asc()).all()
+            if rows:
+                return [UIFontResponse.model_validate(r) for r in rows]
+        except Exception:
+            session.rollback()
+        return [UIFontResponse(**item) for item in cls._FALLBACK_UI_FONTS]
+
+    @classmethod
+    def create_ui_font(cls, session: Session, payload: UIFontCreate, username: str) -> UIFontResponse:
+        code = payload.code.strip().lower()
+        existing = session.query(UI_FONT_MODEL).filter(UI_FONT_MODEL.code == code).first()
+        if existing and existing.deleted_datetime is None:
+            raise HTTPException(status_code = status.HTTP_409_CONFLICT, detail = "UI font code already exists.")
+        if existing:
+            for field, val in payload.model_dump(exclude = {"code"}).items():
+                setattr(existing, field, val.strip() if isinstance(val, str) else val)
+            existing.status_code      = STATUS_CODE_ENUM.ACTIVE.value
+            existing.deleted_datetime = None
+            existing.deleted_by       = None
+            existing.updated_by       = username
+            existing.updated_datetime = utc_now_naive()
+            session.commit()
+            session.refresh(existing)
+            return UIFontResponse.model_validate(existing)
+        row = UI_FONT_MODEL(
+            code             = code
+            , name           = payload.name.strip()
+            , desc_km        = payload.desc_km.strip()
+            , desc_en        = payload.desc_en.strip()
+            , css_family     = payload.css_family.strip()
+            , is_recommended = payload.is_recommended
+            , record_order   = payload.record_order
+            , status_code    = STATUS_CODE_ENUM.ACTIVE.value
+            , created_by     = username
+        )
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return UIFontResponse.model_validate(row)
+
+    @staticmethod
+    def update_ui_font(session: Session, font_id: UUID, payload: UIFontUpdate, username: str) -> UIFontResponse:
+        row = (
+            session.query(UI_FONT_MODEL)
+            .filter(UI_FONT_MODEL.id == font_id, UI_FONT_MODEL.deleted_datetime.is_(None))
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "UI font not found.")
+        for field, value in payload.model_dump(exclude_unset = True).items():
+            if isinstance(value, str):
+                value = value.strip()
+            if field == "status_code" and value not in (STATUS_CODE_ENUM.ACTIVE.value, STATUS_CODE_ENUM.INACTIVE.value):
+                continue
+            setattr(row, field, value)
+        row.updated_by       = username
+        row.updated_datetime = utc_now_naive()
+        session.commit()
+        session.refresh(row)
+        return UIFontResponse.model_validate(row)
+
+    @staticmethod
+    def delete_ui_font(session: Session, font_id: UUID, username: str) -> dict:
+        row = (
+            session.query(UI_FONT_MODEL)
+            .filter(UI_FONT_MODEL.id == font_id, UI_FONT_MODEL.deleted_datetime.is_(None))
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "UI font not found.")
+        row.status_code      = STATUS_CODE_ENUM.DELETED.value
+        row.deleted_by       = username
+        row.deleted_datetime = utc_now_naive()
+        session.commit()
+        return {"id": str(row.id), "deleted": True}
+
+    @classmethod
+    def get_ui_config(cls, session: Session) -> UIConfigResponse:
+        return UIConfigResponse(
+            defaults = cls.get_app_settings(session)
+            , styles = cls.list_ui_styles(session, include_inactive = False)
+            , fonts  = cls.list_ui_fonts(session, include_inactive = False)
+        )
         return cls._preview_url_for_file(file_obj)
 
     @staticmethod
@@ -1688,3 +1909,204 @@ class SettingService:
         session.commit()
         ResponseMessageService.invalidate_cache()
         return {"id": str(row.id), "deleted": True}
+
+
+    # --- UI Styles & Fonts (base_data.ui_style, base_data.ui_font) ---
+    _FALLBACK_UI_STYLES: List[dict] = [
+        {"code": "white", "name_km": "ស ស្អាត (លំនាំដើម)", "name_en": "Clean White (Default)", "sidebar_bg": "#ffffff", "light_sidebar": True, "page_bg": "#f1f5f9", "primary_color": "#1D2971", "primary_hover": "#1e40af", "accent_color": "#1D2971", "tint_color": "#eff6ff", "is_glass": False, "record_order": 1},
+        {"code": "navy", "name_km": "ខៀវចាស់", "name_en": "Navy", "sidebar_bg": "#1D2971", "light_sidebar": False, "page_bg": "#e9eff6", "primary_color": "#1D2971", "primary_hover": "#1e40af", "accent_color": "#DDAD01", "tint_color": "#eff6ff", "is_glass": False, "record_order": 2},
+        {"code": "navy-glass", "name_km": "លំនាំដើម កញ្ចក់", "name_en": "Default Glass", "sidebar_bg": "rgba(16, 45, 113, 0.8)", "light_sidebar": False, "page_bg": "radial-gradient(circle at 80% 18%, rgba(147, 197, 253, 0.55), transparent 55%), radial-gradient(circle at 20% 85%, rgba(253, 230, 138, 0.35), transparent 55%), #e9eff6", "primary_color": "#1D2971", "primary_hover": "#1e40af", "accent_color": "#DDAD01", "tint_color": "#eff6ff", "is_glass": True, "record_order": 3},
+        {"code": "ocean", "name_km": "សមុទ្រ", "name_en": "Ocean", "sidebar_bg": "#092242", "light_sidebar": False, "page_bg": "#e8f2f8", "primary_color": "#0F5E78", "primary_hover": "#0b4a5e", "accent_color": "#38BDF8", "tint_color": "#edf7fa", "is_glass": False, "record_order": 4},
+        {"code": "sand", "name_km": "ខ្សាច់", "name_en": "Sand", "sidebar_bg": "#3D3025", "light_sidebar": False, "page_bg": "#f5f1ea", "primary_color": "#7C5C3E", "primary_hover": "#644930", "accent_color": "#D4A359", "tint_color": "#f7f3ec", "is_glass": False, "record_order": 5},
+        {"code": "sky", "name_km": "ពន្លឺមេឃ", "name_en": "Sky Glow", "sidebar_bg": "#272953", "light_sidebar": False, "page_bg": "radial-gradient(circle at 85% 20%, rgba(165, 180, 252, 0.5), transparent 55%), radial-gradient(circle at 25% 85%, rgba(251, 207, 232, 0.45), transparent 55%), #eef2ff", "primary_color": "#4338CA", "primary_hover": "#3730a3", "accent_color": "#818CF8", "tint_color": "#eef2ff", "is_glass": False, "record_order": 6},
+        {"code": "sky-glass", "name_km": "ពន្លឺមេឃ កញ្ចក់", "name_en": "Sky Glass", "sidebar_bg": "rgba(43, 49, 89, 0.74)", "light_sidebar": False, "page_bg": "radial-gradient(circle at 25% 20%, rgba(125, 211, 252, 0.5), transparent 50%), radial-gradient(circle at 80% 75%, rgba(244, 114, 182, 0.35), transparent 55%), #eff6ff", "primary_color": "#3B4A8B", "primary_hover": "#2d3a70", "accent_color": "#60A5FA", "tint_color": "#eff6ff", "is_glass": True, "record_order": 7},
+        {"code": "aurora", "name_km": "ឥន្ទធនូ", "name_en": "Aurora", "sidebar_bg": "linear-gradient(180deg, #7c3a58 0%, #3d4870 100%)", "light_sidebar": False, "page_bg": "radial-gradient(circle at 75% 15%, rgba(253, 186, 116, 0.45), transparent 50%), radial-gradient(circle at 25% 80%, rgba(103, 232, 249, 0.4), transparent 55%), #f5f3ff", "primary_color": "#83385A", "primary_hover": "#6b2b48", "accent_color": "#F59E0B", "tint_color": "#fdf2f8", "is_glass": True, "record_order": 8},
+        {"code": "emerald", "name_km": "ព្រៃឈើ", "name_en": "Forest", "sidebar_bg": "#14452F", "light_sidebar": False, "page_bg": "#e9f3ee", "primary_color": "#166534", "primary_hover": "#14532d", "accent_color": "#34D399", "tint_color": "#ecfdf5", "is_glass": False, "record_order": 9},
+        {"code": "slate", "name_km": "ថ្មរលោង", "name_en": "Slate", "sidebar_bg": "#1E293B", "light_sidebar": False, "page_bg": "#eef2f6", "primary_color": "#334155", "primary_hover": "#1e293b", "accent_color": "#94A3B8", "tint_color": "#f1f5f9", "is_glass": False, "record_order": 10},
+    ]
+
+    _FALLBACK_UI_FONTS: List[dict] = [
+        {"code": "noto-sans-khmer", "name": "Noto Sans Khmer", "desc_km": "ទំនើប ស្អាត និងវិជ្ជាជីវៈ (ណែនាំ)", "desc_en": "Modern, clean, professional", "css_family": "'Noto Sans Khmer', sans-serif", "is_recommended": True, "record_order": 1},
+        {"code": "kantumruy-pro", "name": "Kantumruy Pro", "desc_km": "ទំនើប និងស្រស់ស្អាត សាកសមសម្រាប់ផ្ទាំងគ្រប់គ្រង", "desc_en": "Modern & elegant for UI and dashboards", "css_family": "'Kantumruy Pro', sans-serif", "is_recommended": False, "record_order": 2},
+        {"code": "battambang", "name": "Battambang", "desc_km": "ងាយស្រួលអាន សាកសមសម្រាប់ឯកសារ និងគេហទំព័រ", "desc_en": "Readable & friendly for documents", "css_family": "'Battambang', sans-serif", "is_recommended": False, "record_order": 3},
+        {"code": "hanuman", "name": "Hanuman", "desc_km": "រចនាប័ទ្មបុរាណផ្លូវការ សាកសមសម្រាប់ឯកសារផ្លូវការ", "desc_en": "Traditional serif for formal documents", "css_family": "'Hanuman', serif", "is_recommended": False, "record_order": 4},
+        {"code": "koulen", "name": "Koulen", "desc_km": "អក្សរដិតធំ សាកសមសម្រាប់ចំណងជើង", "desc_en": "Bold display style for headings", "css_family": "'Koulen', sans-serif", "is_recommended": False, "record_order": 5},
+        {"code": "noto-serif-khmer", "name": "Noto Serif Khmer", "desc_km": "រចនាប័ទ្ម Serif ស្រស់ស្អាត និងផ្លូវការ", "desc_en": "Elegant serif for formal content", "css_family": "'Noto Serif Khmer', serif", "is_recommended": False, "record_order": 6},
+    ]
+
+    @classmethod
+    def list_ui_styles(cls, session: Session, include_inactive: bool = True) -> List[UIStyleResponse]:
+        try:
+            q = session.query(UI_STYLE_MODEL).filter(UI_STYLE_MODEL.deleted_datetime.is_(None))
+            if not include_inactive:
+                q = q.filter(UI_STYLE_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value)
+            rows = q.order_by(UI_STYLE_MODEL.record_order.asc(), UI_STYLE_MODEL.created_datetime.asc()).all()
+            if rows:
+                return [UIStyleResponse.model_validate(r) for r in rows]
+        except Exception:
+            session.rollback()
+        return [UIStyleResponse(**item) for item in cls._FALLBACK_UI_STYLES]
+
+    @classmethod
+    def create_ui_style(cls, session: Session, payload: UIStyleCreate, username: str) -> UIStyleResponse:
+        code = payload.code.strip().lower()
+        existing = session.query(UI_STYLE_MODEL).filter(UI_STYLE_MODEL.code == code).first()
+        if existing and existing.deleted_datetime is None:
+            raise HTTPException(status_code = status.HTTP_409_CONFLICT, detail = "UI style code already exists.")
+        if existing:
+            for field, val in payload.model_dump(exclude = {"code"}).items():
+                setattr(existing, field, val.strip() if isinstance(val, str) else val)
+            existing.status_code      = STATUS_CODE_ENUM.ACTIVE.value
+            existing.deleted_datetime = None
+            existing.deleted_by       = None
+            existing.updated_by       = username
+            existing.updated_datetime = utc_now_naive()
+            session.commit()
+            session.refresh(existing)
+            return UIStyleResponse.model_validate(existing)
+        row = UI_STYLE_MODEL(
+            code            = code
+            , name_km       = payload.name_km.strip()
+            , name_en       = payload.name_en.strip()
+            , sidebar_bg    = payload.sidebar_bg.strip()
+            , light_sidebar = payload.light_sidebar
+            , page_bg       = payload.page_bg.strip()
+            , primary_color = payload.primary_color.strip()
+            , primary_hover = payload.primary_hover.strip()
+            , accent_color  = payload.accent_color.strip()
+            , tint_color    = payload.tint_color.strip()
+            , is_glass      = payload.is_glass
+            , record_order  = payload.record_order
+            , status_code   = STATUS_CODE_ENUM.ACTIVE.value
+            , created_by    = username
+        )
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return UIStyleResponse.model_validate(row)
+
+    @staticmethod
+    def update_ui_style(session: Session, style_id: UUID, payload: UIStyleUpdate, username: str) -> UIStyleResponse:
+        row = (
+            session.query(UI_STYLE_MODEL)
+            .filter(UI_STYLE_MODEL.id == style_id, UI_STYLE_MODEL.deleted_datetime.is_(None))
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "UI style not found.")
+        for field, value in payload.model_dump(exclude_unset = True).items():
+            if isinstance(value, str):
+                value = value.strip()
+            if field == "status_code" and value not in (STATUS_CODE_ENUM.ACTIVE.value, STATUS_CODE_ENUM.INACTIVE.value):
+                continue
+            setattr(row, field, value)
+        row.updated_by       = username
+        row.updated_datetime = utc_now_naive()
+        session.commit()
+        session.refresh(row)
+        return UIStyleResponse.model_validate(row)
+
+    @staticmethod
+    def delete_ui_style(session: Session, style_id: UUID, username: str) -> dict:
+        row = (
+            session.query(UI_STYLE_MODEL)
+            .filter(UI_STYLE_MODEL.id == style_id, UI_STYLE_MODEL.deleted_datetime.is_(None))
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "UI style not found.")
+        row.status_code      = STATUS_CODE_ENUM.DELETED.value
+        row.deleted_by       = username
+        row.deleted_datetime = utc_now_naive()
+        session.commit()
+        return {"id": str(row.id), "deleted": True}
+
+    @classmethod
+    def list_ui_fonts(cls, session: Session, include_inactive: bool = True) -> List[UIFontResponse]:
+        try:
+            q = session.query(UI_FONT_MODEL).filter(UI_FONT_MODEL.deleted_datetime.is_(None))
+            if not include_inactive:
+                q = q.filter(UI_FONT_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value)
+            rows = q.order_by(UI_FONT_MODEL.record_order.asc(), UI_FONT_MODEL.created_datetime.asc()).all()
+            if rows:
+                return [UIFontResponse.model_validate(r) for r in rows]
+        except Exception:
+            session.rollback()
+        return [UIFontResponse(**item) for item in cls._FALLBACK_UI_FONTS]
+
+    @classmethod
+    def create_ui_font(cls, session: Session, payload: UIFontCreate, username: str) -> UIFontResponse:
+        code = payload.code.strip().lower()
+        existing = session.query(UI_FONT_MODEL).filter(UI_FONT_MODEL.code == code).first()
+        if existing and existing.deleted_datetime is None:
+            raise HTTPException(status_code = status.HTTP_409_CONFLICT, detail = "UI font code already exists.")
+        if existing:
+            for field, val in payload.model_dump(exclude = {"code"}).items():
+                setattr(existing, field, val.strip() if isinstance(val, str) else val)
+            existing.status_code      = STATUS_CODE_ENUM.ACTIVE.value
+            existing.deleted_datetime = None
+            existing.deleted_by       = None
+            existing.updated_by       = username
+            existing.updated_datetime = utc_now_naive()
+            session.commit()
+            session.refresh(existing)
+            return UIFontResponse.model_validate(existing)
+        row = UI_FONT_MODEL(
+            code             = code
+            , name           = payload.name.strip()
+            , desc_km        = payload.desc_km.strip()
+            , desc_en        = payload.desc_en.strip()
+            , css_family     = payload.css_family.strip()
+            , is_recommended = payload.is_recommended
+            , record_order   = payload.record_order
+            , status_code    = STATUS_CODE_ENUM.ACTIVE.value
+            , created_by     = username
+        )
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return UIFontResponse.model_validate(row)
+
+    @staticmethod
+    def update_ui_font(session: Session, font_id: UUID, payload: UIFontUpdate, username: str) -> UIFontResponse:
+        row = (
+            session.query(UI_FONT_MODEL)
+            .filter(UI_FONT_MODEL.id == font_id, UI_FONT_MODEL.deleted_datetime.is_(None))
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "UI font not found.")
+        for field, value in payload.model_dump(exclude_unset = True).items():
+            if isinstance(value, str):
+                value = value.strip()
+            if field == "status_code" and value not in (STATUS_CODE_ENUM.ACTIVE.value, STATUS_CODE_ENUM.INACTIVE.value):
+                continue
+            setattr(row, field, value)
+        row.updated_by       = username
+        row.updated_datetime = utc_now_naive()
+        session.commit()
+        session.refresh(row)
+        return UIFontResponse.model_validate(row)
+
+    @staticmethod
+    def delete_ui_font(session: Session, font_id: UUID, username: str) -> dict:
+        row = (
+            session.query(UI_FONT_MODEL)
+            .filter(UI_FONT_MODEL.id == font_id, UI_FONT_MODEL.deleted_datetime.is_(None))
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "UI font not found.")
+        row.status_code      = STATUS_CODE_ENUM.DELETED.value
+        row.deleted_by       = username
+        row.deleted_datetime = utc_now_naive()
+        session.commit()
+        return {"id": str(row.id), "deleted": True}
+
+    @classmethod
+    def get_ui_config(cls, session: Session) -> UIConfigResponse:
+        return UIConfigResponse(
+            defaults = cls.get_app_settings(session)
+            , styles = cls.list_ui_styles(session, include_inactive = False)
+            , fonts  = cls.list_ui_fonts(session, include_inactive = False)
+        )

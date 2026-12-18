@@ -40,6 +40,13 @@ from app.schemas.setting_schema import (
     , StorageAccountTestResult
     , StorageAccountUpdate
     , SystemAssetResponse
+    , UIConfigResponse
+    , UIFontCreate
+    , UIFontResponse
+    , UIFontUpdate
+    , UIStyleCreate
+    , UIStyleResponse
+    , UIStyleUpdate
     , UserCreateByAdmin
     , UserUpdateByAdmin
 )
@@ -705,3 +712,127 @@ def delete_response_message(
 ):
     result = SettingService.delete_response_message(session, message_id, current_user.username)
     return IResponseBase(data = result, message = "Response message deleted")
+
+
+# --- UI Preferences Catalog (public bootstrap + SUPER_ADMIN CRUD) ---
+@router.get(
+    "/ui-config"
+    , response_model = IResponseBase[UIConfigResponse]
+    , summary        = "Public UI preferences config (defaults, active styles, active fonts)"
+)
+def get_ui_config(session: Session = Depends(getSession)):
+    return IResponseBase(data = SettingService.get_ui_config(session))
+
+
+@router.get(
+    "/ui-styles"
+    , response_model = IResponseBase[List[UIStyleResponse]]
+    , summary        = "List all UI color styles"
+)
+def list_ui_styles(
+    include_inactive : bool       = Query(True)
+    , session        : Session    = Depends(getSession)
+    , current_user   : USER_MODEL = Depends(_require_super_admin)
+):
+    return IResponseBase(data = SettingService.list_ui_styles(session, include_inactive = include_inactive))
+
+
+@router.post(
+    "/ui-styles"
+    , response_model = IResponseBase[UIStyleResponse]
+    , status_code    = status.HTTP_201_CREATED
+    , summary        = "Create a UI color style"
+)
+def create_ui_style(
+    payload        : UIStyleCreate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(_require_super_admin)
+):
+    row = SettingService.create_ui_style(session, payload, current_user.username)
+    return IResponseBase(data = row, message = "UI style created")
+
+
+@router.put(
+    "/ui-styles/{style_id}"
+    , response_model = IResponseBase[UIStyleResponse]
+    , summary        = "Update a UI color style"
+)
+def update_ui_style(
+    style_id       : UUID
+    , payload      : UIStyleUpdate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(_require_super_admin)
+):
+    row = SettingService.update_ui_style(session, style_id, payload, current_user.username)
+    return IResponseBase(data = row, message = "UI style updated")
+
+
+@router.delete(
+    "/ui-styles/{style_id}"
+    , response_model = IResponseBase[dict]
+    , summary        = "Delete a UI color style"
+)
+def delete_ui_style(
+    style_id       : UUID
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(_require_super_admin)
+):
+    result = SettingService.delete_ui_style(session, style_id, current_user.username)
+    return IResponseBase(data = result, message = "UI style deleted")
+
+
+@router.get(
+    "/ui-fonts"
+    , response_model = IResponseBase[List[UIFontResponse]]
+    , summary        = "List all UI fonts"
+)
+def list_ui_fonts(
+    include_inactive : bool       = Query(True)
+    , session        : Session    = Depends(getSession)
+    , current_user   : USER_MODEL = Depends(_require_super_admin)
+):
+    return IResponseBase(data = SettingService.list_ui_fonts(session, include_inactive = include_inactive))
+
+
+@router.post(
+    "/ui-fonts"
+    , response_model = IResponseBase[UIFontResponse]
+    , status_code    = status.HTTP_201_CREATED
+    , summary        = "Create a UI font"
+)
+def create_ui_font(
+    payload        : UIFontCreate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(_require_super_admin)
+):
+    row = SettingService.create_ui_font(session, payload, current_user.username)
+    return IResponseBase(data = row, message = "UI font created")
+
+
+@router.put(
+    "/ui-fonts/{font_id}"
+    , response_model = IResponseBase[UIFontResponse]
+    , summary        = "Update a UI font"
+)
+def update_ui_font(
+    font_id        : UUID
+    , payload      : UIFontUpdate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(_require_super_admin)
+):
+    row = SettingService.update_ui_font(session, font_id, payload, current_user.username)
+    return IResponseBase(data = row, message = "UI font updated")
+
+
+@router.delete(
+    "/ui-fonts/{font_id}"
+    , response_model = IResponseBase[dict]
+    , summary        = "Delete a UI font"
+)
+def delete_ui_font(
+    font_id        : UUID
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(_require_super_admin)
+):
+    result = SettingService.delete_ui_font(session, font_id, current_user.username)
+    return IResponseBase(data = result, message = "UI font deleted")
