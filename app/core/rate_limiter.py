@@ -50,9 +50,47 @@ class SlidingWindowRateLimiter:
             bucket.append(now)
 
 
-    def reset(self, key: str) -> None:
+    def reset(self, key: str) -> bool:
         with self._lock:
-            self._attempts.pop(key, None)
+            return self._attempts.pop(key, None) is not None
+
+
+    def reset_all(self) -> int:
+        with self._lock:
+            count = len(self._attempts)
+            self._attempts.clear()
+            return count
+
+
+    def snapshot(self, limiter_name: str = "login") -> list[dict]:
+        """Return live state of all tracked rate-limit keys (pruning expired entries)."""
+        now   = time.monotonic()
+        items = []
+        with self._lock:
+            stale_keys = []
+            for key, bucket in self._attempts.items():
+                self._prune(bucket, now)
+                if not bucket:
+                    stale_keys.append(key)
+                    continue
+                attempts    = len(bucket)
+                is_limited  = attempts >= self.max_attempts
+                retry_after = max(1, math.ceil(self.window_seconds - (now - bucket[0]))) if is_limited else 0
+                ttl_seconds = max(1, math.ceil(self.window_seconds - (now - bucket[-1])))
+                items.append({
+                    "limiter"             : limiter_name
+                    , "key"               : key
+                    , "attempts"          : attempts
+                    , "max_attempts"      : self.max_attempts
+                    , "window_seconds"    : self.window_seconds
+                    , "is_limited"        : is_limited
+                    , "retry_after_seconds": retry_after
+                    , "ttl_seconds"       : ttl_seconds
+                })
+            for k in stale_keys:
+                self._attempts.pop(k, None)
+        items.sort(key = lambda x: (not x["is_limited"], -x["attempts"], -x["retry_after_seconds"]))
+        return items
 
 
     def enforce(self, keys: list[str]) -> None:

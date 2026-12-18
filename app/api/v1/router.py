@@ -11,6 +11,7 @@ from app.api.v1.handler import (
     , report_handler
     , setting_handler
     , signature_handler
+    , soc_handler
     , stock_handler
 )
 
@@ -27,3 +28,4 @@ router.include_router(report_handler.router     , prefix = "/reports"     , tags
 router.include_router(file_handler.router       , prefix = "/files"       , tags = ["Files (OSM Preview & Download)"])
 router.include_router(setting_handler.router      , prefix = "/settings"      , tags = ["Settings (Users, Roles, Permissions, Login History)"])
 router.include_router(notification_handler.router , prefix = "/notifications" , tags = ["Notifications"])
+router.include_router(soc_handler.router          , prefix = "/soc"           , tags = ["SOC (Security Operations Center)"])
