@@ -1,9 +1,11 @@
 from typing import List, Optional, Tuple
 from uuid   import UUID
 
+from sqlalchemy     import or_
 from sqlalchemy.orm import Session
 
 from app.core.constants    import utc_now_naive
+from app.core.enum         import is_admin_role
 from app.models.data_model import NOTIFICATION_MODEL
 
 
@@ -42,17 +44,38 @@ class NotificationService:
         return row
 
     @staticmethod
+    def _apply_visibility_scope(
+        query
+        , username  : Optional[str] = None
+        , role_code : Optional[str] = None
+    ):
+        """ADMIN / SUPER_ADMIN see all notifications; other users see only their own actions + auto/system notices."""
+        if is_admin_role(role_code):
+            return query
+        conditions = [
+            NOTIFICATION_MODEL.action.in_(("AUTO_ASSIGN", "OUT_OF_STOCK"))
+            , NOTIFICATION_MODEL.actor_username == "SYSTEM"
+        ]
+        if username:
+            conditions.append(NOTIFICATION_MODEL.actor_username == username)
+        return query.filter(or_(*conditions))
+
+    @classmethod
     def list_notifications(
-        session  : Session
-        , action : Optional[str] = None
-        , limit  : int           = 30
-        , offset : int           = 0
+        cls
+        , session   : Session
+        , action    : Optional[str] = None
+        , limit     : int           = 30
+        , offset    : int           = 0
+        , username  : Optional[str] = None
+        , role_code : Optional[str] = None
     ) -> Tuple[List[NOTIFICATION_MODEL], int, int]:
-        query = session.query(NOTIFICATION_MODEL)
+        base_query = cls._apply_visibility_scope(session.query(NOTIFICATION_MODEL), username, role_code)
+        query      = base_query
         if action:
             query = query.filter(NOTIFICATION_MODEL.action == action.strip().upper())
         total        = query.count()
-        unread_count = session.query(NOTIFICATION_MODEL).filter(NOTIFICATION_MODEL.is_read.is_(False)).count()
+        unread_count = base_query.filter(NOTIFICATION_MODEL.is_read.is_(False)).count()
         rows         = (
             query.order_by(NOTIFICATION_MODEL.created_datetime.desc())
             .offset(offset)
@@ -73,18 +96,30 @@ class NotificationService:
             is not None
         )
 
-    @staticmethod
-    def mark_read(session: Session, notification_id: UUID) -> None:
-        row = session.query(NOTIFICATION_MODEL).filter(NOTIFICATION_MODEL.id == notification_id).first()
+    @classmethod
+    def mark_read(
+        cls
+        , session         : Session
+        , notification_id : UUID
+        , username        : Optional[str] = None
+        , role_code       : Optional[str] = None
+    ) -> None:
+        query = cls._apply_visibility_scope(session.query(NOTIFICATION_MODEL), username, role_code)
+        row   = query.filter(NOTIFICATION_MODEL.id == notification_id).first()
         if row and not row.is_read:
             row.is_read = True
             session.commit()
 
-    @staticmethod
-    def mark_all_read(session: Session) -> int:
+    @classmethod
+    def mark_all_read(
+        cls
+        , session   : Session
+        , username  : Optional[str] = None
+        , role_code : Optional[str] = None
+    ) -> int:
+        query   = cls._apply_visibility_scope(session.query(NOTIFICATION_MODEL), username, role_code)
         updated = (
-            session.query(NOTIFICATION_MODEL)
-            .filter(NOTIFICATION_MODEL.is_read.is_(False))
+            query.filter(NOTIFICATION_MODEL.is_read.is_(False))
             .update({NOTIFICATION_MODEL.is_read: True}, synchronize_session = False)
         )
         session.commit()

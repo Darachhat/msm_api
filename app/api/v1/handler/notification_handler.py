@@ -24,13 +24,15 @@ def list_notifications(
     , limit   : int           = Query(30, ge = 1, le = 100)
     , offset  : int           = Query(0, ge = 0)
     , session : Session       = Depends(getSession)
-    , _auth   : AuthContext   = Depends(get_auth_context)
+    , auth    : AuthContext   = Depends(get_auth_context)
 ):
     rows, total, unread_count = NotificationService.list_notifications(
         session
-        , action = action
-        , limit  = limit
-        , offset = offset
+        , action    = action
+        , limit     = limit
+        , offset    = offset
+        , username  = auth.username
+        , role_code = auth.role_code
     )
     return IResponseBase(
         data    = {
@@ -49,9 +51,9 @@ def list_notifications(
 def mark_notification_read(
     notification_id : UUID
     , session       : Session     = Depends(getSession)
-    , _auth         : AuthContext = Depends(get_auth_context)
+    , auth          : AuthContext = Depends(get_auth_context)
 ):
-    NotificationService.mark_read(session, notification_id)
+    NotificationService.mark_read(session, notification_id, username = auth.username, role_code = auth.role_code)
     return IResponseBase(data = {"id": str(notification_id), "is_read": True})
 
 
@@ -62,7 +64,7 @@ def mark_notification_read(
 )
 def mark_all_notifications_read(
     session : Session     = Depends(getSession)
-    , _auth : AuthContext = Depends(get_auth_context)
+    , auth  : AuthContext = Depends(get_auth_context)
 ):
-    count = NotificationService.mark_all_read(session)
+    count = NotificationService.mark_all_read(session, username = auth.username, role_code = auth.role_code)
     return IResponseBase(data = {"marked": count})
