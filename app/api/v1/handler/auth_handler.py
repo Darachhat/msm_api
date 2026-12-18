@@ -561,3 +561,40 @@ def telegram_sso_callback(
             , csrf_token    = token_data.csrf_token
         )
     return IResponseBase(data = token_data, message = "Login successful")
+
+
+class TelegramMiniAppBody(BaseModel):
+    init_data : str = Field(..., min_length = 10, max_length = 8192)
+
+
+@router.post(
+    "/telegram/miniapp"
+    , response_model = IResponseBase[dict]
+    , summary        = "Zero-click Telegram Mini App authentication via signed initData"
+)
+def telegram_miniapp_login(
+    payload    : TelegramMiniAppBody
+    , request  : Request
+    , response : Response
+    , session  : Session = Depends(getSession)
+):
+    mobile     = is_mobile_client(request)
+    ip_address = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent")
+    result, raw_refresh_token, csrf_token = TelegramAuthService.authenticate_miniapp(
+        session      = session
+        , init_data  = payload.init_data
+        , is_mobile  = mobile
+        , ip_address = ip_address
+        , user_agent = user_agent
+    )
+    if result.get("linked") and not mobile and raw_refresh_token and csrf_token:
+        _set_auth_cookies(
+            response        = response
+            , refresh_token = raw_refresh_token
+            , csrf_token    = csrf_token
+        )
+    return IResponseBase(
+        data      = result
+        , message = "Login successful" if result.get("linked") else "Telegram account not linked yet"
+    )

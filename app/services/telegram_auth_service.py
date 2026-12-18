@@ -1,5 +1,5 @@
 import base64
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
 import html
 import hmac
@@ -7,7 +7,7 @@ import json
 import re
 import secrets
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode
 from uuid   import UUID
 
 from fastapi        import HTTPException, status
@@ -547,10 +547,26 @@ class TelegramAuthService:
                         f"✅ ភ្ជាប់គណនី Telegram ជោគជ័យ!\n"
                         f"គណនី៖ {user.full_name_kh or user.full_name} (@{user.username})\n"
                         f"លេខទូរស័ព្ទ៖ {norm_phone}\n\n"
-                        "ឥឡូវនេះអ្នកអាចត្រឡប់ទៅទំព័រចូលប្រព័ន្ធ ហើយចូលដោយប្រើ Telegram OTP បានហើយ។"
+                        "ឥឡូវនេះអ្នកអាចបើកប្រព័ន្ធ MSM ក្នុង Telegram ឬចូលតាម Telegram SSO / OTP បានហើយ។"
                     )
                 }
             )
+            base_url = (settings.APP_BASE_URL or "").rstrip("/")
+            if base_url.startswith("https://"):
+                cls._tg_post(
+                    token
+                    , "sendMessage"
+                    , {
+                        "chat_id"     : chat_id
+                        , "text"      : "🏥 ចុចប៊ូតុងខាងក្រោមដើម្បីបើកប្រព័ន្ធ MSM ភ្លាមៗ៖"
+                        , "reply_markup": {
+                            "inline_keyboard": [[{
+                                "text"    : "🏥 បើកប្រព័ន្ធ MSM (Mini App)"
+                                , "web_app": {"url": base_url}
+                            }]]
+                        }
+                    }
+                )
             TelegramMessenger.notify(
                 event_key = "AUTH_AUDIT"
                 , title   = "Telegram Account Linked"
@@ -565,8 +581,41 @@ class TelegramAuthService:
             )
             return {"ok": True, "linked": True, "username": user.username}
 
-        # 2. Private chat /start or text -> ask user to tap "Share Phone Number" button
+        # 2. Private chat /start or text -> if already linked show Mini App launcher, else ask to share phone
         if text.startswith("/start") or text:
+            linked_user = None
+            if from_id:
+                linked_user = (
+                    session.query(USER_MODEL)
+                    .filter(
+                        USER_MODEL.telegram_user_id == from_id
+                        , USER_MODEL.deleted_datetime.is_(None)
+                        , USER_MODEL.is_active.is_(True)
+                        , USER_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                    )
+                    .first()
+                )
+            base_url = (settings.APP_BASE_URL or "").rstrip("/")
+            if linked_user and base_url.startswith("https://"):
+                cls._tg_post(
+                    token
+                    , "sendMessage"
+                    , {
+                        "chat_id"     : chat_id
+                        , "text"      : (
+                            f"👋 សួស្តី {linked_user.full_name_kh or linked_user.full_name}!\n"
+                            "គណនីរបស់អ្នកបានភ្ជាប់រួចរាល់ហើយ។ ចុចប៊ូតុងខាងក្រោមដើម្បីបើកប្រព័ន្ធ MSM ក្នុង Telegram៖"
+                        )
+                        , "reply_markup": {
+                            "inline_keyboard": [[{
+                                "text"    : "🏥 បើកប្រព័ន្ធ MSM (Mini App)"
+                                , "web_app": {"url": base_url}
+                            }]]
+                        }
+                    }
+                )
+                return {"ok": True}
+
             cls._tg_post(
                 token
                 , "sendMessage"
@@ -1014,3 +1063,132 @@ class TelegramAuthService:
             }
         )
         return token_data, raw_refresh
+
+    @staticmethod
+    def verify_miniapp_init_data(init_data: str, bot_token: str, max_age_seconds: int = 300) -> Dict[str, Any]:
+        """Verify Telegram Mini App initData HMAC-SHA256 signature and auth_date freshness."""
+        raw = (init_data or "").strip()
+        if not raw or not bot_token:
+            raise HTTPException(status_code = status.HTTP_400_BAD_REQUEST, detail = "Missing Telegram Mini App initData.")
+
+        params = dict(parse_qsl(raw, keep_blank_values = True))
+        received_hash = params.pop("hash", "")
+        if not received_hash:
+            raise HTTPException(status_code = status.HTTP_401_UNAUTHORIZED, detail = "Missing Telegram initData hash.")
+
+        data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(params.items()))
+        secret_key        = hmac.new(b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256).digest()
+        computed_hash     = hmac.new(secret_key, data_check_string.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(computed_hash, received_hash):
+            raise HTTPException(status_code = status.HTTP_401_UNAUTHORIZED, detail = "Invalid Telegram Mini App signature.")
+
+        try:
+            auth_date = int(params.get("auth_date") or "0")
+        except ValueError:
+            auth_date = 0
+        now_ts = int(datetime.now(timezone.utc).timestamp())
+        if not auth_date or abs(now_ts - auth_date) > max_age_seconds:
+            raise HTTPException(status_code = status.HTTP_401_UNAUTHORIZED, detail = "Telegram Mini App session expired. Please reopen the app.")
+
+        user_raw = params.get("user") or "{}"
+        try:
+            tg_user = json.loads(user_raw)
+        except Exception:
+            tg_user = {}
+        if not isinstance(tg_user, dict) or not tg_user.get("id"):
+            raise HTTPException(status_code = status.HTTP_401_UNAUTHORIZED, detail = "Invalid Telegram Mini App user payload.")
+
+        return {
+            "auth_date" : auth_date
+            , "user"    : tg_user
+            , "start_param": params.get("start_param")
+        }
+
+    @classmethod
+    def authenticate_miniapp(
+        cls
+        , session    : Session
+        , init_data  : str
+        , is_mobile  : bool          = False
+        , ip_address : Optional[str] = None
+        , user_agent : Optional[str] = None
+    ) -> Tuple[dict, Optional[str], Optional[str]]:
+        """Authenticate a Telegram Mini App session. Returns (payload_dict, raw_refresh_token, csrf_token)."""
+        cfg   = cls._get_or_create_config(session, create = False)
+        token = cls._get_bot_token(session)
+        if not cfg or not token or not (cfg.login_sso_enabled or cfg.login_otp_enabled):
+            raise HTTPException(status_code = status.HTTP_403_FORBIDDEN, detail = "Telegram login is currently disabled.")
+
+        verified    = cls.verify_miniapp_init_data(init_data, token)
+        tg_user     = verified["user"]
+        tg_id       = int(tg_user["id"])
+        tg_username = tg_user.get("username")
+
+        user = (
+            session.query(USER_MODEL)
+            .filter(
+                USER_MODEL.telegram_user_id == tg_id
+                , USER_MODEL.deleted_datetime.is_(None)
+            )
+            .first()
+        )
+        if not user:
+            return (
+                {
+                    "linked"             : False
+                    , "needs_link"       : True
+                    , "telegram_user_id" : tg_id
+                    , "telegram_username": tg_username
+                    , "bot_username"     : (cfg.bot_username or "").strip() or None
+                }
+                , None
+                , None
+            )
+
+        if not user.is_active or user.status_code != STATUS_CODE_ENUM.ACTIVE.value:
+            raise HTTPException(status_code = status.HTTP_403_FORBIDDEN, detail = "User account is inactive.")
+
+        now = utc_now_naive()
+        if tg_username:
+            user.telegram_username = tg_username
+        if not user.telegram_chat_id:
+            user.telegram_chat_id = tg_id
+        user.last_login_datetime = now
+
+        AuthService._record_login(
+            session        = session
+            , username     = user.username
+            , login_status = "SUCCESS"
+            , user_id      = user.id
+            , ip_address   = ip_address
+            , user_agent   = user_agent
+            , detail       = "Telegram Mini App login"
+        )
+        token_data, raw_refresh, _ = AuthService._issue_session_tokens(
+            session      = session
+            , user       = user
+            , is_mobile  = is_mobile
+            , ip_address = ip_address
+            , user_agent = user_agent
+        )
+        TelegramMessenger.notify(
+            event_key = "AUTH_AUDIT"
+            , title   = "Telegram Mini App Login"
+            , level   = "SUCCESS"
+            , actor   = user.username
+            , fields  = {
+                "Event"     : "TELEGRAM_MINIAPP_LOGIN"
+                , "User"    : f"{user.full_name_kh or user.full_name} (@{user.username})"
+                , "Telegram": f"@{tg_username}" if tg_username else str(tg_id)
+                , "IP"      : ip_address or "unknown"
+            }
+        )
+        return (
+            {
+                "linked"      : True
+                , "needs_link": False
+                , "auth"      : token_data.model_dump()
+            }
+            , raw_refresh
+            , token_data.csrf_token
+        )
