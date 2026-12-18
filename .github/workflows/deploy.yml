@@ -76,7 +76,7 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
-          SSH_OPTS="-i ~/.ssh/id_deploy -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15"
+          SSH_OPTS="-i ~/.ssh/id_deploy -o BatchMode=yes -o ConnectTimeout=45 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15 -o ControlMaster=auto -o ControlPath=$HOME/.ssh/cm-%r@%h:%p -o ControlPersist=60"
 
           # 1. Sync code directly from GH Actions to VPS (no VPS git pull / DNS needed; preserves .env & logs)
           echo ">>> Syncing API code via rsync..."
