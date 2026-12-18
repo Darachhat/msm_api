@@ -63,6 +63,7 @@ class RoleResponse(BaseModel):
 class UserCreateByAdmin(BaseModel):
     username        : str                = Field(..., min_length = 3, max_length = 100)
     email           : Optional[EmailStr] = None
+    phone_number    : Optional[str]      = Field(None, max_length = 30)
     full_name       : str                = Field(..., min_length = 1, max_length = 255)
     full_name_kh    : Optional[str]      = None
     password        : str                = Field(..., min_length = 8, max_length = 128)
@@ -72,6 +73,7 @@ class UserCreateByAdmin(BaseModel):
 
 class UserUpdateByAdmin(BaseModel):
     email           : Optional[EmailStr] = None
+    phone_number    : Optional[str]      = Field(None, max_length = 30)
     full_name       : Optional[str]      = None
     full_name_kh    : Optional[str]      = None
     password        : Optional[str]      = Field(None, min_length = 8, max_length = 128)
@@ -436,3 +438,8 @@ class UIConfigResponse(BaseModel):
     defaults : AppSettingResponse
     styles   : List[UIStyleResponse]
     fonts    : List[UIFontResponse]
+
+
+class TelegramConfigUpdate(BaseModel):
+    enabled   : Optional[bool] = None
+    bot_token : Optional[str]  = Field(None, max_length = 200)

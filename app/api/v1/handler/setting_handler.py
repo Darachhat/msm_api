@@ -40,6 +40,7 @@ from app.schemas.setting_schema import (
     , StorageAccountTestResult
     , StorageAccountUpdate
     , SystemAssetResponse
+    , TelegramConfigUpdate
     , UIConfigResponse
     , UIFontCreate
     , UIFontResponse
@@ -50,8 +51,9 @@ from app.schemas.setting_schema import (
     , UserCreateByAdmin
     , UserUpdateByAdmin
 )
-from app.services.permission_service import PermissionService
-from app.services.setting_service    import SettingService
+from app.services.permission_service    import PermissionService
+from app.services.setting_service       import SettingService
+from app.services.telegram_auth_service import TelegramAuthService
 
 router = APIRouter()
 
@@ -836,3 +838,48 @@ def delete_ui_font(
 ):
     result = SettingService.delete_ui_font(session, font_id, current_user.username)
     return IResponseBase(data = result, message = "UI font deleted")
+
+
+# --- Telegram Bot OTP Config (SUPER_ADMIN only) ---
+@router.get(
+    "/telegram"
+    , response_model = IResponseBase[dict]
+    , summary        = "Get Telegram Bot OTP configuration"
+)
+def get_telegram_config(
+    session        : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(_require_super_admin)
+):
+    return IResponseBase(data = TelegramAuthService.get_admin_config(session))
+
+
+@router.put(
+    "/telegram"
+    , response_model = IResponseBase[dict]
+    , summary        = "Update Telegram Bot OTP configuration (encrypts token)"
+)
+def update_telegram_config(
+    payload        : TelegramConfigUpdate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(_require_super_admin)
+):
+    cfg = TelegramAuthService.update_admin_config(
+        session     = session
+        , enabled   = payload.enabled
+        , bot_token = payload.bot_token
+        , actor     = current_user.username
+    )
+    return IResponseBase(data = cfg, message = "Telegram configuration updated")
+
+
+@router.post(
+    "/telegram/webhook"
+    , response_model = IResponseBase[dict]
+    , summary        = "Register Telegram Bot webhook with Telegram API"
+)
+def register_telegram_webhook(
+    session        : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(_require_super_admin)
+):
+    res = TelegramAuthService.setup_webhook(session, current_user.username)
+    return IResponseBase(data = res, message = "Telegram webhook registered")

@@ -67,6 +67,7 @@ from app.services.file_service       import FileService
 from app.services.permission_service       import PermissionService
 from app.services.r2_object_service        import R2ObjectService
 from app.services.response_message_service import ResponseMessageService
+from app.services.telegram_auth_service    import normalize_phone
 
 
 def _generate_role_code(name: str) -> str:
@@ -121,9 +122,20 @@ class SettingService:
                 , detail    = "Invalid role_code."
             )
 
+        norm_phone = normalize_phone(payload.phone_number) if payload.phone_number else None
+        if norm_phone:
+            dup_phone = (
+                session.query(USER_MODEL.id)
+                .filter(USER_MODEL.phone_number == norm_phone, USER_MODEL.deleted_datetime.is_(None))
+                .first()
+            )
+            if dup_phone:
+                raise HTTPException(status_code = status.HTTP_409_CONFLICT, detail = "Phone number already in use.")
+
         user = USER_MODEL(
             username          = payload.username
             , email           = payload.email
+            , phone_number    = norm_phone
             , full_name       = payload.full_name
             , full_name_kh    = payload.full_name_kh
             , password_hash   = hash_password(payload.password)
@@ -173,6 +185,30 @@ class SettingService:
             )
 
         data                 = payload.model_dump(exclude_unset = True)
+        if "phone_number" in data:
+            raw_p      = (data["phone_number"] or "").strip()
+            norm_phone = normalize_phone(raw_p) if raw_p else None
+            if raw_p and not norm_phone:
+                raise HTTPException(status_code = status.HTTP_400_BAD_REQUEST, detail = "Invalid phone number format.")
+            if norm_phone:
+                dup_phone = (
+                    session.query(USER_MODEL.id)
+                    .filter(
+                        USER_MODEL.phone_number == norm_phone
+                        , USER_MODEL.id != user.id
+                        , USER_MODEL.deleted_datetime.is_(None)
+                    )
+                    .first()
+                )
+                if dup_phone:
+                    raise HTTPException(status_code = status.HTTP_409_CONFLICT, detail = "Phone number already in use.")
+            if user.phone_number != norm_phone:
+                # Reset Telegram link when phone number changes
+                user.telegram_user_id   = None
+                user.telegram_chat_id   = None
+                user.telegram_username  = None
+                user.telegram_linked_at = None
+            data["phone_number"] = norm_phone
         must_revoke_sessions = False
         if "password" in data:
             pw = data.pop("password")

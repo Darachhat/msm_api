@@ -1,7 +1,8 @@
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from uuid   import UUID
 
-from fastapi        import APIRouter, Body, Depends, File, Request, Response, UploadFile
+from fastapi        import APIRouter, Body, Depends, File, Header, Request, Response, UploadFile
+from pydantic       import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps.auth_deps          import get_current_user, is_mobile_client, require_csrf_if_web, require_roles
@@ -20,9 +21,10 @@ from app.schemas.auth_schema         import (
     , UserResponse
 )
 from app.schemas.base_schema         import IResponseBase
-from app.services.auth_service       import AuthService
-from app.services.permission_service import PermissionService
-from app.services.setting_service    import SettingService
+from app.services.auth_service          import AuthService
+from app.services.permission_service    import PermissionService
+from app.services.setting_service       import SettingService
+from app.services.telegram_auth_service import TelegramAuthService
 
 router = APIRouter()
 
@@ -411,3 +413,80 @@ def revoke_session(
         , user_agent   = user_agent
     )
     return IResponseBase(message = "Session revoked successfully")
+
+
+class TelegramRequestOtpBody(BaseModel):
+    phone_number : str = Field(..., min_length = 8, max_length = 30)
+
+
+class TelegramVerifyOtpBody(BaseModel):
+    phone_number : str = Field(..., min_length = 8, max_length = 30)
+    code         : str = Field(..., min_length = 4, max_length = 12)
+
+
+@router.get(
+    "/telegram/config"
+    , response_model = IResponseBase[dict]
+    , summary        = "Public Telegram Bot OTP availability & bot link"
+)
+def telegram_public_config(session: Session = Depends(getSession)):
+    return IResponseBase(data = TelegramAuthService.get_public_config(session))
+
+
+@router.post(
+    "/telegram/request-otp"
+    , response_model = IResponseBase[dict]
+    , summary        = "Send a 6-digit login OTP via Telegram Bot to the user's linked phone number"
+)
+def telegram_request_otp(
+    payload   : TelegramRequestOtpBody
+    , request : Request
+    , session : Session = Depends(getSession)
+):
+    ip_address = request.client.host if request.client else None
+    res        = TelegramAuthService.request_otp(session, payload.phone_number, ip_address = ip_address)
+    return IResponseBase(data = res, message = "OTP sent via Telegram" if res.get("sent") else "Link Telegram first")
+
+
+@router.post(
+    "/telegram/verify-otp"
+    , response_model = IResponseBase[AccessTokenResponse]
+    , summary        = "Verify Telegram 6-digit OTP and sign in"
+)
+def telegram_verify_otp(
+    payload    : TelegramVerifyOtpBody
+    , request  : Request
+    , response : Response
+    , session  : Session = Depends(getSession)
+):
+    mobile     = is_mobile_client(request)
+    ip_address = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent")
+    token_data, raw_refresh_token = TelegramAuthService.verify_otp(
+        session      = session
+        , raw_phone  = payload.phone_number
+        , code       = payload.code
+        , is_mobile  = mobile
+        , ip_address = ip_address
+        , user_agent = user_agent
+    )
+    if not mobile and token_data.csrf_token:
+        _set_auth_cookies(
+            response        = response
+            , refresh_token = raw_refresh_token
+            , csrf_token    = token_data.csrf_token
+        )
+    return IResponseBase(data = token_data, message = "Login successful")
+
+
+@router.post(
+    "/telegram/webhook"
+    , response_model = dict
+    , summary        = "Telegram Bot webhook for /start and contact phone linking"
+)
+def telegram_webhook(
+    update        : Dict[str, Any]
+    , secret      : Optional[str] = Header(None, alias = "X-Telegram-Bot-Api-Secret-Token")
+    , session     : Session       = Depends(getSession)
+):
+    return TelegramAuthService.handle_webhook(session, secret, update)

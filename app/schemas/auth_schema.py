@@ -80,6 +80,9 @@ class UserResponse(BaseModel):
     role_code           : str
     department_code     : Optional[str]                   = None
     is_active           : bool
+    phone_number        : Optional[str]                   = None
+    telegram_chat_id    : Optional[int]                   = None
+    telegram_username   : Optional[str]                   = None
     last_login_datetime : Optional[datetime]              = None
     avatar_url          : Optional[str]                   = None
     cover_url           : Optional[str]                   = None

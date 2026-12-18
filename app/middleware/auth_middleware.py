@@ -226,8 +226,10 @@ class AuthMiddleware:
         , "/api/v1/openapi.json"
         , "/health"
         , "/api/v1/auth/login"
+        , "/api/v1/auth/telegram/"
         , "/api/v1/auth/refresh"
         , "/api/v1/auth/logout"
+        , "/api/v1/settings/ui-config"
         , "/api/v1/files/preview/"
         , "/api/v1/files/download/"
     )

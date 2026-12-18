@@ -59,10 +59,36 @@ class USER_MODEL(Base):
         , nullable = True
     )
     is_active           : Mapped[bool]               = mapped_column(Boolean, nullable=False, default=True)
+    phone_number        : Mapped[Optional[str]]      = mapped_column(String(30), nullable=True)
+    telegram_user_id    : Mapped[Optional[int]]      = mapped_column(BigInteger, nullable=True)
+    telegram_chat_id    : Mapped[Optional[int]]      = mapped_column(BigInteger, nullable=True)
+    telegram_username   : Mapped[Optional[str]]      = mapped_column(String(100), nullable=True)
+    telegram_linked_at  : Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     token_version       : Mapped[int]                = mapped_column(Integer, nullable=False, default=0)
     last_login_datetime : Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     role : Mapped[Optional["ROLE_MODEL"]] = relationship("ROLE_MODEL", foreign_keys=[role_code])
+
+
+class AUTH_OTP_MODEL(Base):
+    """data.auth_otp — Short-lived hashed OTP codes for Telegram Bot phone login."""
+
+    __tablename__  = "auth_otp"
+    __table_args__ = {"schema": "data"}
+
+    id           : Mapped[uuid.UUID]          = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id      : Mapped[uuid.UUID]          = mapped_column(
+        UUID(as_uuid=True)
+        , ForeignKey("data.user.id", ondelete="CASCADE")
+        , nullable = False
+    )
+    phone_number : Mapped[str]                = mapped_column(String(30), nullable=False)
+    channel      : Mapped[str]                = mapped_column(String(30), nullable=False, default="TELEGRAM_BOT")
+    code_hash    : Mapped[str]                = mapped_column(String(128), nullable=False)
+    attempts     : Mapped[int]                = mapped_column(SmallInteger, nullable=False, default=0)
+    expires_at   : Mapped[datetime]           = mapped_column(DateTime, nullable=False)
+    consumed_at  : Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    ip_address   : Mapped[Optional[str]]      = mapped_column(String(100), nullable=True)
 
 
 class REFRESH_TOKEN_MODEL(Base):
