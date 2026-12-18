@@ -221,8 +221,9 @@ class AppSettingResponse(BaseModel):
     default_style        : str = Field("white")
     default_font_size    : str = Field("md")
     default_font_family  : str = Field("kantumruy-pro")
-    default_menu_type    : str = Field("expanded")
-    default_table_layout : str = Field("classic")
+    default_menu_type       : str  = Field("expanded")
+    default_table_layout    : str  = Field("classic")
+    auto_assign_daily_usage : bool = Field(True)
 
 
 class AppSettingUpdate(BaseModel):
@@ -232,8 +233,9 @@ class AppSettingUpdate(BaseModel):
     default_style        : Optional[str] = Field(None, pattern = r"^[a-z0-9][a-z0-9_-]{0,49}$")
     default_font_size    : Optional[str] = Field(None, pattern = r"^(xs|sm|md|lg)$")
     default_font_family  : Optional[str] = Field(None, pattern = r"^[a-z0-9][a-z0-9_-]{0,59}$")
-    default_menu_type    : Optional[str] = Field(None, pattern = r"^(compact|expanded|top)$")
-    default_table_layout : Optional[str] = Field(None, pattern = r"^(classic|compact)$")
+    default_menu_type       : Optional[str]  = Field(None, pattern = r"^(compact|expanded|top)$")
+    default_table_layout    : Optional[str]  = Field(None, pattern = r"^(classic|compact)$")
+    auto_assign_daily_usage : Optional[bool] = None
 
 
 class StorageAccountResponse(BaseModel):

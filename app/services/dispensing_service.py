@@ -16,7 +16,7 @@ from app.core.constants         import (
 )
 from app.core.enum              import STATUS_CODE_ENUM
 from app.core.log               import logger
-from app.models.base_data_model import DOCTOR_MODEL, MEDICINE_MODEL, PAYMENT_METHOD_MODEL, REPORT_TYPE_MODEL, SHIFT_MODEL
+from app.models.base_data_model import APP_SETTING_MODEL, DOCTOR_MODEL, MEDICINE_MODEL, PAYMENT_METHOD_MODEL, REPORT_TYPE_MODEL, SHIFT_MODEL
 from app.services.medicine_tab_util import apply_tabs, tab_condition
 from app.models.data_model      import (
     PATIENT_ADMISSION_MODEL
@@ -1206,6 +1206,23 @@ class DispensingService:
         return "00:00"
 
 
+    @staticmethod
+    def _is_auto_assign_enabled(session: Session) -> bool:
+        try:
+            row = (
+                session.query(APP_SETTING_MODEL.value)
+                .filter(
+                    APP_SETTING_MODEL.key == "auto_assign_daily_usage"
+                    , APP_SETTING_MODEL.deleted_datetime.is_(None)
+                )
+                .first()
+            )
+            if row and row[0] is not None:
+                return str(row[0]).strip().lower() in ("true", "1", "yes", "on")
+        except Exception:
+            session.rollback()
+        return True
+
     @classmethod
     def auto_assign_status(
         cls
@@ -1213,14 +1230,37 @@ class DispensingService:
         , target_date     : Optional[date] = None
         , department_code : Optional[str]  = None
     ) -> dict:
-        """Daily usage is recorded manually each day; auto-assign is disabled."""
-        day_start    = cls._day_start_time(session)
-        actual_today = utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
-        today_d      = min(target_date, actual_today) if target_date else actual_today
+        day_start      = cls._day_start_time(session)
+        actual_today   = utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
+        today_d        = min(target_date, actual_today) if target_date else actual_today
+        t_start, t_end = phnom_penh_cutoff_utc_bounds(today_d, today_d, day_start)
+
+        query = (
+            session.query(PATIENT_DISPENSING_MODEL)
+            .filter(
+                PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
+                , PATIENT_DISPENSING_MODEL.dispense_date >= t_start
+                , PATIENT_DISPENSING_MODEL.dispense_date < t_end
+                , PATIENT_DISPENSING_MODEL.is_auto_assigned.is_(True)
+                , PATIENT_DISPENSING_MODEL.auto_confirmed.is_(False)
+            )
+        )
+        if department_code:
+            query = query.filter(PATIENT_DISPENSING_MODEL.department_code == department_code)
+        unconfirmed = query.order_by(PATIENT_DISPENSING_MODEL.patient_name).all()
         return {
+            "enabled": cls._is_auto_assign_enabled(session),
             "target_date": str(today_d),
-            "pending_review_count": 0,
-            "unconfirmed": [],
+            "pending_review_count": len(unconfirmed),
+            "unconfirmed": [
+                {
+                    "dispensing_id": str(r.id),
+                    "patient_id": str(r.patient_id) if r.patient_id else None,
+                    "patient_name": r.patient_name,
+                }
+                for r in unconfirmed
+            ],
         }
 
 
@@ -1231,14 +1271,171 @@ class DispensingService:
         , username        : str
         , target_date     : Optional[date] = None
         , department_code : Optional[str]  = None
+        , force           : bool           = False
     ) -> dict:
-        """Daily usage is recorded manually each day; auto-assign is disabled (safe no-op for stale clients)."""
-        status_info = cls.auto_assign_status(session, target_date, department_code)
+        """
+        Copy yesterday's dispensing (`target_date - 1` -> `target_date`) for active non-discharged
+        patients (`date_out IS NULL`) who do not yet have any dispensing record on `target_date`.
+        When `force=False` (background scheduler), respects `base_data.app_setting.auto_assign_daily_usage`.
+        """
+        day_start    = cls._day_start_time(session)
+        actual_today = utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
+        day_d        = min(target_date, actual_today) if target_date else actual_today
+
+        if not force and not cls._is_auto_assign_enabled(session):
+            status_info = cls.auto_assign_status(session, day_d, department_code)
+            return {
+                "assigned_days": [],
+                "created_count": 0,
+                "patient_count": 0,
+                "skipped": [],
+                **status_info,
+            }
+
+        prev_d         = day_d - timedelta(days=1)
+        t_start, t_end = phnom_penh_cutoff_utc_bounds(day_d, day_d, day_start)
+        y_start, y_end = phnom_penh_cutoff_utc_bounds(prev_d, prev_d, day_start)
+
+        day_patient_ids = {
+            row[0]
+            for row in session.query(PATIENT_DISPENSING_MODEL.patient_id)
+            .filter(
+                PATIENT_DISPENSING_MODEL.patient_id.isnot(None)
+                , PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
+                , PATIENT_DISPENSING_MODEL.dispense_date >= t_start
+                , PATIENT_DISPENSING_MODEL.dispense_date < t_end
+            )
+            .distinct()
+            .all()
+        }
+
+        active_patients = (
+            session.query(PATIENT_MODEL)
+            .filter(
+                PATIENT_MODEL.date_out.is_(None)
+                , PATIENT_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , PATIENT_MODEL.deleted_datetime.is_(None)
+                , PATIENT_MODEL.date_in < t_end
+            )
+            .all()
+        )
+        eligible_ids = [p.id for p in active_patients if p.id not in day_patient_ids]
+
+        created_count    = 0
+        touched_patients = set()
+        skipped          = []
+
+        if eligible_ids:
+            y_query = (
+                session.query(PATIENT_DISPENSING_MODEL)
+                .options(joinedload(PATIENT_DISPENSING_MODEL.items).joinedload(PATIENT_DISPENSING_ITEM_MODEL.medicine))
+                .filter(
+                    PATIENT_DISPENSING_MODEL.patient_id.in_(eligible_ids)
+                    , PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                    , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
+                    , PATIENT_DISPENSING_MODEL.dispense_date >= y_start
+                    , PATIENT_DISPENSING_MODEL.dispense_date < y_end
+                )
+                .order_by(PATIENT_DISPENSING_MODEL.dispense_date.asc())
+            )
+            if department_code:
+                y_query = y_query.filter(PATIENT_DISPENSING_MODEL.department_code == department_code)
+            prev_records = y_query.all()
+
+            now_utc     = utc_now_naive()
+            dispense_dt = now_utc if (day_d == actual_today and t_start <= now_utc < t_end) else (t_start + timedelta(minutes=1))
+
+            for src in prev_records:
+                active_items = [it for it in src.items if it.deleted_datetime is None and it.status_code == STATUS_CODE_ENUM.ACTIVE.value]
+                if not active_items:
+                    continue
+
+                usable_items = []
+                for it in active_items:
+                    med = it.medicine
+                    if not med or med.status_code != STATUS_CODE_ENUM.ACTIVE.value or med.deleted_datetime is not None:
+                        continue
+                    usable_items.append((it, med))
+
+                if not usable_items:
+                    continue
+
+                new_rec = PATIENT_DISPENSING_MODEL(
+                    patient_id             = src.patient_id
+                    , admission_id         = src.admission_id
+                    , dispense_date        = dispense_dt
+                    , department_code      = src.department_code
+                    , category_code        = usable_items[0][1].category_code
+                    , patient_name         = src.patient_name
+                    , age                  = src.age
+                    , sex                  = src.sex
+                    , diagnostic           = src.diagnostic
+                    , address_province     = src.address_province
+                    , shift_code           = src.shift_code
+                    , payment_code         = src.payment_code
+                    , doctor_name          = src.doctor_name
+                    , note                 = "Auto-assigned from previous day"
+                    , is_auto_assigned     = True
+                    , auto_confirmed       = False
+                    , source_dispensing_id = src.id
+                    , created_by           = username
+                )
+                session.add(new_rec)
+                session.flush()
+
+                for it, med in usable_items:
+                    new_line = PATIENT_DISPENSING_ITEM_MODEL(
+                        dispensing_id = new_rec.id
+                        , medicine_id = med.id
+                        , quantity    = it.quantity
+                        , note        = "Auto-assigned from previous day"
+                        , created_by  = username
+                    )
+                    session.add(new_line)
+                    session.flush()
+                    stock_deducted = cls._deduct_fefo(
+                        session              = session
+                        , department_code    = src.department_code
+                        , med                = med
+                        , quantity           = it.quantity
+                        , dispense_date      = dispense_dt
+                        , dispensing_item_id = new_line.id
+                        , note               = new_line.note
+                        , username           = username
+                    )
+                    if stock_deducted > 0:
+                        cls._sync_stock_usage(
+                            session           = session
+                            , stock_date      = dispense_dt
+                            , department_code = src.department_code
+                            , medicine_id     = med.id
+                            , delta_qty       = stock_deducted
+                            , username        = username
+                        )
+                    created_count += 1
+
+                if src.patient_id:
+                    touched_patients.add(src.patient_id)
+
+        if created_count > 0:
+            NotificationService.log(
+                session
+                , action         = "AUTO_ASSIGN"
+                , entity_type    = "DISPENSING"
+                , title          = f"Auto-assigned usage for {len(touched_patients)} patient(s)"
+                , title_kh       = f"បានកត់ត្រាការប្រើប្រាស់ស្វ័យប្រវត្តិសម្រាប់អ្នកជំងឺ {len(touched_patients)} នាក់"
+                , message        = f"{created_count} medicine item(s) copied from {prev_d} to {day_d}"
+                , message_kh     = f"បានចម្លងឱសថ {created_count} មុខពីថ្ងៃ {prev_d} មកថ្ងៃ {day_d}"
+                , actor_username = username
+            )
+        session.commit()
+        status_info = cls.auto_assign_status(session, day_d, department_code)
         return {
-            "assigned_days": [],
-            "created_count": 0,
-            "patient_count": 0,
-            "skipped": [],
+            "assigned_days": [str(day_d)] if created_count > 0 else [],
+            "created_count": created_count,
+            "patient_count": len(touched_patients),
+            "skipped": skipped,
             **status_info,
         }
 

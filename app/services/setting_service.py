@@ -957,8 +957,9 @@ class SettingService:
         , "default_style"      : ("white", "System default UI color style")
         , "default_font_size"  : ("md", "System default UI font size (xs | sm | md | lg)")
         , "default_font_family": ("kantumruy-pro", "System default Khmer UI font family")
-        , "default_menu_type"  : ("expanded", "System default menu layout (compact | expanded | top)")
-        , "default_table_layout": ("classic", "System default table layout (classic | compact)")
+        , "default_menu_type"       : ("expanded", "System default menu layout (compact | expanded | top)")
+        , "default_table_layout"    : ("classic", "System default table layout (classic | compact)")
+        , "auto_assign_daily_usage" : ("true", "Automatically copy yesterday's usage for admitted patients on a new day")
     }
 
     @classmethod
@@ -997,8 +998,9 @@ class SettingService:
             , default_style        = vals["default_style"] if vals["default_style"] in valid_styles else "white"
             , default_font_size    = vals["default_font_size"] if vals["default_font_size"] in ("xs", "sm", "md", "lg") else "md"
             , default_font_family  = vals["default_font_family"] if vals["default_font_family"] in valid_fonts else "kantumruy-pro"
-            , default_menu_type    = vals["default_menu_type"] if vals["default_menu_type"] in ("compact", "expanded", "top") else "expanded"
-            , default_table_layout = vals["default_table_layout"] if vals["default_table_layout"] in ("classic", "compact") else "classic"
+            , default_menu_type       = vals["default_menu_type"] if vals["default_menu_type"] in ("compact", "expanded", "top") else "expanded"
+            , default_table_layout    = vals["default_table_layout"] if vals["default_table_layout"] in ("classic", "compact") else "classic"
+            , auto_assign_daily_usage = str(vals["auto_assign_daily_usage"]).strip().lower() in ("true", "1", "yes", "on")
         )
 
     @classmethod
@@ -1016,6 +1018,7 @@ class SettingService:
         for key, value in data.items():
             if value is None or key not in cls._APP_SETTING_META:
                 continue
+            str_val = ("true" if value else "false") if isinstance(value, bool) else str(value)
             _, desc = cls._APP_SETTING_META[key]
             row = (
                 session.query(APP_SETTING_MODEL)
@@ -1023,7 +1026,7 @@ class SettingService:
                 .first()
             )
             if row:
-                row.value            = str(value)
+                row.value            = str_val
                 row.status_code      = STATUS_CODE_ENUM.ACTIVE.value
                 row.deleted_datetime = None
                 row.deleted_by       = None
@@ -1033,7 +1036,7 @@ class SettingService:
                 session.add(
                     APP_SETTING_MODEL(
                         key           = key
-                        , value       = str(value)
+                        , value       = str_val
                         , description = desc
                         , status_code = STATUS_CODE_ENUM.ACTIVE.value
                         , created_by  = username

@@ -5,9 +5,9 @@ from uuid     import UUID
 from fastapi        import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps.auth_deps          import get_current_user, require_permission, require_resource_permission
+from app.api.deps.auth_deps          import get_current_user, require_permission, require_resource_permission, require_roles
 from app.core.db                     import getSession
-from app.core.enum                   import PERMISSION_ACTION_ENUM, SERVICE_MODULE_ENUM, is_admin_role
+from app.core.enum                   import PERMISSION_ACTION_ENUM, ROLE_CODE_ENUM, SERVICE_MODULE_ENUM, is_admin_role
 from app.models.data_model           import USER_MODEL
 from app.schemas.base_schema         import IResponseBase
 from app.schemas.dispensing_schema   import (
@@ -170,12 +170,16 @@ def auto_assign_daily_usage(
     target_date     : Optional[date] = Query(None)
     , department_code : Optional[str] = Query(None)
     , session       : Session        = Depends(getSession)
-    , current_user  : USER_MODEL     = Depends(
-        require_permission(SERVICE_MODULE_ENUM.DISPENSING.value, PERMISSION_ACTION_ENUM.WRITE)
-    )
+    , current_user  : USER_MODEL     = Depends(require_roles([ROLE_CODE_ENUM.SUPER_ADMIN.value]))
 ):
     effective_dept = department_code or (None if is_admin_role(current_user.role_code) else current_user.department_code)
-    res = DispensingService.auto_assign_daily_usage(session, current_user.username, target_date, effective_dept)
+    res = DispensingService.auto_assign_daily_usage(
+        session
+        , current_user.username
+        , target_date
+        , effective_dept
+        , force = True
+    )
     return IResponseBase(data = res, message = "Auto-assign completed")
 
 
