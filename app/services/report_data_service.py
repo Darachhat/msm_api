@@ -116,10 +116,10 @@ class ReportDataService:
         day_start   = cls._day_start_time(session, report_code)
         start_utc, end_utc_excl = phnom_penh_cutoff_utc_bounds(start_date, end_date, day_start)
 
-        # Fetch all movements up to end_utc_excl for these medicines
-        # - DAILY report reads strictly DAILY stock movements (IN from Weekly, USAGE, write-offs)
-        # - WEEKLY report tracks overall ICU stock (WEEKLY IN, all write-offs, and actual patient usage;
-        #   internal TRANSFER_OUT from Weekly -> Daily does not consume stock)
+        # Fetch all movements up to end_utc_excl for these medicines.
+        # - IN and write-offs come from stock_movement (filtered by DAILY or WEEKLY scope).
+        # - Actual usage (ចំនួនប្រើប្រាស់) ALWAYS comes from patient_dispensing_item for both
+        #   DAILY and WEEKLY reports so out-of-stock / pre-stock-in usage is never hidden.
         mv_q = session.query(STOCK_MOVEMENT_MODEL).filter(
             STOCK_MOVEMENT_MODEL.medicine_id.in_(med_ids)
             , STOCK_MOVEMENT_MODEL.movement_date < end_utc_excl
@@ -131,80 +131,78 @@ class ReportDataService:
         if department_code:
             mv_q = mv_q.filter(STOCK_MOVEMENT_MODEL.department_code == department_code)
 
-        opening_map  : Dict[UUID, Decimal]            = {}
-        received_map : Dict[UUID, Decimal]            = {}
-        writeoff_map : Dict[UUID, Decimal]            = {}
-        daily_map    : Dict[UUID, Dict[str, Decimal]] = {}
+        prior_day_delta : Dict[UUID, Dict[str, Decimal]] = {}
+        received_map    : Dict[UUID, Decimal]            = {}
+        writeoff_map    : Dict[UUID, Decimal]            = {}
+        daily_map       : Dict[UUID, Dict[str, Decimal]] = {}
 
         for mv in mv_q.all():
-            if mv.movement_type == "USAGE" and mv.batch_id is None:
+            if mv.movement_type in ("USAGE", "TRANSFER_OUT"):
                 continue
-            if mv.movement_type == "TRANSFER_OUT":
-                continue
-            qty = mv.quantity or Decimal("0")
-            mid = mv.medicine_id
+            qty      = mv.quantity or Decimal("0")
+            mid      = mv.medicine_id
             mv_scope = (mv.stock_scope or "DAILY").upper()
 
-            if is_weekly:
-                # For Weekly report: IN comes from WEEKLY stock; USAGE comes from patient dispensing below;
-                # write-offs apply from either WEEKLY or DAILY pools.
-                if mv.movement_date < start_utc:
-                    if mv.movement_type == "IN" and mv_scope == "WEEKLY":
-                        opening_map[mid] = opening_map.get(mid, Decimal("0")) + qty
-                    elif mv.movement_type in _WRITEOFF_TYPES:
-                        opening_map[mid] = opening_map.get(mid, Decimal("0")) - qty
-                else:
-                    if mv.movement_type == "IN" and mv_scope == "WEEKLY":
-                        received_map[mid] = received_map.get(mid, Decimal("0")) + qty
-                    elif mv.movement_type in _WRITEOFF_TYPES:
-                        writeoff_map[mid] = writeoff_map.get(mid, Decimal("0")) + qty
-            else:
-                if mv.movement_date < start_utc:
-                    delta = qty if mv.movement_type == "IN" else -qty
-                    opening_map[mid] = opening_map.get(mid, Decimal("0")) + delta
-                else:
-                    if mv.movement_type == "IN":
-                        received_map[mid] = received_map.get(mid, Decimal("0")) + qty
-                    elif mv.movement_type == "USAGE":
-                        d_str = utc_to_phnom_penh_report_date(mv.movement_date, day_start).isoformat()
-                        m_day = daily_map.setdefault(mid, {})
-                        m_day[d_str] = m_day.get(d_str, Decimal("0")) + qty
-                    elif mv.movement_type in _WRITEOFF_TYPES:
-                        writeoff_map[mid] = writeoff_map.get(mid, Decimal("0")) + qty
-
-        # For Weekly Report, subtract prior patient usage from opening and populate daily breakdown from patient dispensing
-        if is_weekly:
-            disp_q = (
-                session.query(
-                    PATIENT_DISPENSING_ITEM_MODEL.medicine_id
-                    , PATIENT_DISPENSING_ITEM_MODEL.quantity
-                    , PATIENT_DISPENSING_MODEL.dispense_date
-                )
-                .join(
-                    PATIENT_DISPENSING_MODEL
-                    , PATIENT_DISPENSING_ITEM_MODEL.dispensing_id == PATIENT_DISPENSING_MODEL.id
-                )
-                .filter(
-                    PATIENT_DISPENSING_ITEM_MODEL.medicine_id.in_(med_ids)
-                    , PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
-                    , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
-                    , PATIENT_DISPENSING_ITEM_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
-                    , PATIENT_DISPENSING_ITEM_MODEL.deleted_datetime.is_(None)
-                    , PATIENT_DISPENSING_MODEL.dispense_date < end_utc_excl
-                )
+            is_valid_in = (mv.movement_type == "IN") and (
+                (is_weekly and mv_scope == "WEEKLY") or (not is_weekly)
             )
-            if department_code:
-                disp_q = disp_q.filter(PATIENT_DISPENSING_MODEL.department_code == department_code)
-            for mid, qty, d_dt in disp_q.all():
-                q = qty or Decimal("0")
-                if q <= 0 or d_dt is None:
-                    continue
-                if d_dt < start_utc:
-                    opening_map[mid] = opening_map.get(mid, Decimal("0")) - q
-                else:
-                    d_str = utc_to_phnom_penh_report_date(d_dt, day_start).isoformat()
-                    m_day = daily_map.setdefault(mid, {})
-                    m_day[d_str] = m_day.get(d_str, Decimal("0")) + q
+            is_writeoff = mv.movement_type in _WRITEOFF_TYPES
+            if not is_valid_in and not is_writeoff:
+                continue
+
+            if mv.movement_date < start_utc:
+                d_str = utc_to_phnom_penh_report_date(mv.movement_date, day_start).isoformat()
+                p_day = prior_day_delta.setdefault(mid, {})
+                delta = qty if is_valid_in else -qty
+                p_day[d_str] = p_day.get(d_str, Decimal("0")) + delta
+            else:
+                if is_valid_in:
+                    received_map[mid] = received_map.get(mid, Decimal("0")) + qty
+                elif is_writeoff:
+                    writeoff_map[mid] = writeoff_map.get(mid, Decimal("0")) + qty
+
+        # Always populate actual usage from patient dispensing (for both DAILY and WEEKLY reports)
+        disp_q = (
+            session.query(
+                PATIENT_DISPENSING_ITEM_MODEL.medicine_id
+                , PATIENT_DISPENSING_ITEM_MODEL.quantity
+                , PATIENT_DISPENSING_MODEL.dispense_date
+            )
+            .join(
+                PATIENT_DISPENSING_MODEL
+                , PATIENT_DISPENSING_ITEM_MODEL.dispensing_id == PATIENT_DISPENSING_MODEL.id
+            )
+            .filter(
+                PATIENT_DISPENSING_ITEM_MODEL.medicine_id.in_(med_ids)
+                , PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
+                , PATIENT_DISPENSING_ITEM_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , PATIENT_DISPENSING_ITEM_MODEL.deleted_datetime.is_(None)
+                , PATIENT_DISPENSING_MODEL.dispense_date < end_utc_excl
+            )
+        )
+        if department_code:
+            disp_q = disp_q.filter(PATIENT_DISPENSING_MODEL.department_code == department_code)
+        for mid, qty, d_dt in disp_q.all():
+            q = qty or Decimal("0")
+            if q <= 0 or d_dt is None:
+                continue
+            d_str = utc_to_phnom_penh_report_date(d_dt, day_start).isoformat()
+            if d_dt < start_utc:
+                p_day = prior_day_delta.setdefault(mid, {})
+                p_day[d_str] = p_day.get(d_str, Decimal("0")) - q
+            else:
+                m_day = daily_map.setdefault(mid, {})
+                m_day[d_str] = m_day.get(d_str, Decimal("0")) + q
+
+        # Compute opening balance chronologically day-by-day (clamped >= 0 each day)
+        # so prior out-of-stock usage never drags down subsequent stock-in balances.
+        opening_map: Dict[UUID, Decimal] = {}
+        for mid, day_deltas in prior_day_delta.items():
+            bal = Decimal("0")
+            for d_str in sorted(day_deltas.keys()):
+                bal = max(Decimal("0"), bal + day_deltas[d_str])
+            opening_map[mid] = bal
 
         # Fetch borrowed / out-of-stock records up to end_utc_excl
         borrow_q = (
