@@ -945,7 +945,7 @@ class SettingService:
         "idle_timeout_minutes" : ("2", "Auto-logout timeout in minutes after user inactivity (0 = disabled)")
         , "default_lang"       : ("km", "System default UI language for all users (km | en)")
         , "default_theme"      : ("light", "System default UI brightness theme (light | system | dark)")
-        , "default_style"      : ("navy", "System default UI color style")
+        , "default_style"      : ("white", "System default UI color style")
         , "default_font_size"  : ("md", "System default UI font size (xs | sm | md | lg)")
         , "default_font_family": ("kantumruy-pro", "System default Khmer UI font family")
         , "default_menu_type"  : ("expanded", "System default menu layout (compact | expanded | top)")
@@ -982,7 +982,7 @@ class SettingService:
             idle_timeout_minutes   = idle_minutes
             , default_lang         = vals["default_lang"] if vals["default_lang"] in ("km", "en") else "km"
             , default_theme        = vals["default_theme"] if vals["default_theme"] in ("light", "system", "dark") else "light"
-            , default_style        = vals["default_style"] if vals["default_style"] in ("navy", "navy-glass", "ocean", "sand", "sky", "sky-glass", "aurora", "emerald", "slate") else "navy"
+            , default_style        = vals["default_style"] if vals["default_style"] in ("white", "navy", "navy-glass", "ocean", "sand", "sky", "sky-glass", "aurora", "emerald", "slate") else "white"
             , default_font_size    = vals["default_font_size"] if vals["default_font_size"] in ("xs", "sm", "md", "lg") else "md"
             , default_font_family  = vals["default_font_family"] if vals["default_font_family"] in ("noto-sans-khmer", "kantumruy-pro", "battambang", "hanuman", "koulen", "noto-serif-khmer") else "kantumruy-pro"
             , default_menu_type    = vals["default_menu_type"] if vals["default_menu_type"] in ("compact", "expanded", "top") else "expanded"
