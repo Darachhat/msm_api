@@ -1233,7 +1233,9 @@ class DispensingService:
         day_start      = cls._day_start_time(session)
         actual_today   = utc_to_phnom_penh_report_date(utc_now_naive(), day_start)
         today_d        = min(target_date, actual_today) if target_date else actual_today
+        prev_d         = today_d - timedelta(days=1)
         t_start, t_end = phnom_penh_cutoff_utc_bounds(today_d, today_d, day_start)
+        y_start, y_end = phnom_penh_cutoff_utc_bounds(prev_d, prev_d, day_start)
 
         query = (
             session.query(PATIENT_DISPENSING_MODEL)
@@ -1249,9 +1251,83 @@ class DispensingService:
         if department_code:
             query = query.filter(PATIENT_DISPENSING_MODEL.department_code == department_code)
         unconfirmed = query.order_by(PATIENT_DISPENSING_MODEL.patient_name).all()
+
+        # Preview how many admitted patients would be copied from prev_d -> today_d
+        day_patient_ids = {
+            row[0]
+            for row in session.query(PATIENT_DISPENSING_MODEL.patient_id)
+            .filter(
+                PATIENT_DISPENSING_MODEL.patient_id.isnot(None)
+                , PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
+                , PATIENT_DISPENSING_MODEL.dispense_date >= t_start
+                , PATIENT_DISPENSING_MODEL.dispense_date < t_end
+            )
+            .distinct()
+            .all()
+        }
+        active_patients = (
+            session.query(PATIENT_MODEL.id, PATIENT_MODEL.full_name)
+            .filter(
+                PATIENT_MODEL.date_out.is_(None)
+                , PATIENT_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                , PATIENT_MODEL.deleted_datetime.is_(None)
+                , PATIENT_MODEL.date_in < t_end
+            )
+            .all()
+        )
+        already_recorded_count = sum(1 for p_id, _ in active_patients if p_id in day_patient_ids)
+        eligible_ids           = [p_id for p_id, _ in active_patients if p_id not in day_patient_ids]
+        eligible_by_patient    : Dict[UUID, dict] = {}
+        eligible_item_count    = 0
+
+        if eligible_ids:
+            y_query = (
+                session.query(PATIENT_DISPENSING_MODEL)
+                .options(joinedload(PATIENT_DISPENSING_MODEL.items).joinedload(PATIENT_DISPENSING_ITEM_MODEL.medicine))
+                .filter(
+                    PATIENT_DISPENSING_MODEL.patient_id.in_(eligible_ids)
+                    , PATIENT_DISPENSING_MODEL.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                    , PATIENT_DISPENSING_MODEL.deleted_datetime.is_(None)
+                    , PATIENT_DISPENSING_MODEL.dispense_date >= y_start
+                    , PATIENT_DISPENSING_MODEL.dispense_date < y_end
+                )
+            )
+            if department_code:
+                y_query = y_query.filter(PATIENT_DISPENSING_MODEL.department_code == department_code)
+            for src in y_query.all():
+                cnt = sum(
+                    1
+                    for it in src.items
+                    if it.deleted_datetime is None
+                    and it.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                    and it.medicine is not None
+                    and it.medicine.status_code == STATUS_CODE_ENUM.ACTIVE.value
+                    and it.medicine.deleted_datetime is None
+                )
+                if cnt <= 0 or not src.patient_id:
+                    continue
+                eligible_item_count += cnt
+                entry = eligible_by_patient.get(src.patient_id)
+                if entry:
+                    entry["item_count"] += cnt
+                else:
+                    eligible_by_patient[src.patient_id] = {
+                        "patient_id": str(src.patient_id),
+                        "patient_name": src.patient_name,
+                        "item_count": cnt,
+                    }
+
+        eligible_patients = sorted(eligible_by_patient.values(), key = lambda x: (x["patient_name"] or "").lower())
+
         return {
             "enabled": cls._is_auto_assign_enabled(session),
+            "source_date": str(prev_d),
             "target_date": str(today_d),
+            "eligible_patient_count": len(eligible_patients),
+            "eligible_item_count": eligible_item_count,
+            "already_recorded_count": already_recorded_count,
+            "eligible_patients": eligible_patients,
             "pending_review_count": len(unconfirmed),
             "unconfirmed": [
                 {
