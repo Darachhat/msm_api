@@ -41,6 +41,7 @@ from app.schemas.setting_schema import (
     , StorageAccountUpdate
     , SystemAssetResponse
     , TelegramConfigUpdate
+    , TelegramTopicUpdate
     , UIConfigResponse
     , UIFontCreate
     , UIFontResponse
@@ -863,11 +864,16 @@ def update_telegram_config(
     , session      : Session    = Depends(getSession)
     , current_user : USER_MODEL = Depends(_require_super_admin)
 ):
+    login_flag = payload.login_otp_enabled if payload.login_otp_enabled is not None else payload.enabled
     cfg = TelegramAuthService.update_admin_config(
-        session     = session
-        , enabled   = payload.enabled
-        , bot_token = payload.bot_token
-        , actor     = current_user.username
+        session                 = session
+        , actor                 = current_user.username
+        , login_otp_enabled     = login_flag
+        , notifications_enabled = payload.notifications_enabled
+        , bot_token             = payload.bot_token
+        , supergroup_chat_id    = payload.supergroup_chat_id
+        , supergroup_title      = payload.supergroup_title
+        , otp_expire_seconds    = payload.otp_expire_seconds
     )
     return IResponseBase(data = cfg, message = "Telegram configuration updated")
 
@@ -883,3 +889,32 @@ def register_telegram_webhook(
 ):
     res = TelegramAuthService.setup_webhook(session, current_user.username)
     return IResponseBase(data = res, message = "Telegram webhook registered")
+
+
+@router.put(
+    "/telegram/topics/{topic_id}"
+    , response_model = IResponseBase[dict]
+    , summary        = "Update a Telegram Supergroup topic thread_id or enabled state"
+)
+def update_telegram_topic(
+    topic_id       : UUID
+    , payload      : TelegramTopicUpdate
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(_require_super_admin)
+):
+    row = TelegramAuthService.update_topic(session, topic_id, payload.model_dump(exclude_unset = True), current_user.username)
+    return IResponseBase(data = row, message = "Telegram topic updated")
+
+
+@router.post(
+    "/telegram/topics/{event_key}/test"
+    , response_model = IResponseBase[dict]
+    , summary        = "Send a test message to a Telegram Supergroup topic"
+)
+def test_telegram_topic(
+    event_key      : str
+    , session      : Session    = Depends(getSession)
+    , current_user : USER_MODEL = Depends(_require_super_admin)
+):
+    res = TelegramAuthService.test_topic(session, event_key, current_user.username)
+    return IResponseBase(data = res, message = "Test message sent to Telegram topic")

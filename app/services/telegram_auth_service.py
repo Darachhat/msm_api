@@ -2,7 +2,8 @@ from datetime import timedelta
 import hmac
 import re
 import secrets
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+from uuid   import UUID
 
 from fastapi        import HTTPException, status
 import httpx
@@ -14,19 +15,13 @@ from app.core.enum              import STATUS_CODE_ENUM
 from app.core.log               import logger
 from app.core.rate_limiter      import login_rate_limiter
 from app.core.security          import decrypt_secret, encrypt_secret, hash_token, mask_secret
-from app.models.base_data_model import APP_SETTING_MODEL
+from app.models.base_data_model import TELEGRAM_CONFIG_MODEL, TELEGRAM_TOPIC_MODEL
 from app.models.data_model      import AUTH_OTP_MODEL, USER_MODEL
 from app.schemas.auth_schema    import AccessTokenResponse
 from app.services.auth_service  import AuthService
 
 TELEGRAM_API_BASE = "https://api.telegram.org"
-OTP_EXPIRE_SECONDS = 300  # 5 minutes
-OTP_MAX_ATTEMPTS   = 5
-
-_KEY_ENABLED        = "telegram_login_enabled"
-_KEY_BOT_TOKEN_ENC  = "telegram_bot_token_enc"
-_KEY_BOT_USERNAME   = "telegram_bot_username"
-_KEY_WEBHOOK_SECRET = "telegram_webhook_secret"
+OTP_MAX_ATTEMPTS  = 5
 
 
 def normalize_phone(raw: Optional[str]) -> Optional[str]:
@@ -58,66 +53,47 @@ def mask_phone(phone: str) -> str:
 
 
 class TelegramAuthService:
-    """Free Telegram Bot OTP login & contact linking."""
+    """Free Telegram Bot OTP login, contact linking, and Supergroup topic notifications."""
 
     @staticmethod
-    def _get_setting(session: Session, key: str, default: str = "") -> str:
+    def _get_or_create_config(session: Session, actor: str = "SYSTEM", create: bool = False) -> Optional[TELEGRAM_CONFIG_MODEL]:
         try:
             row = (
-                session.query(APP_SETTING_MODEL.value)
+                session.query(TELEGRAM_CONFIG_MODEL)
                 .filter(
-                    APP_SETTING_MODEL.key == key
-                    , APP_SETTING_MODEL.deleted_datetime.is_(None)
+                    TELEGRAM_CONFIG_MODEL.code == "DEFAULT"
+                    , TELEGRAM_CONFIG_MODEL.deleted_datetime.is_(None)
                 )
                 .first()
             )
-            if row and row[0] is not None:
-                return str(row[0]).strip()
+            if row or not create:
+                return row
+            row = TELEGRAM_CONFIG_MODEL(
+                code                    = "DEFAULT"
+                , bot_username          = "msm_ksfh_bot"
+                , supergroup_title      = "KSFH & MSM Integration"
+                , login_otp_enabled     = True
+                , notifications_enabled = True
+                , otp_expire_seconds    = 300
+                , status_code           = STATUS_CODE_ENUM.ACTIVE.value
+                , created_by            = actor
+            )
+            session.add(row)
+            session.flush()
+            return row
         except Exception:
             session.rollback()
-        return default
-
-    @staticmethod
-    def _set_setting(session: Session, key: str, value: str, description: str, actor: str) -> None:
-        now = utc_now_naive()
-        row = session.query(APP_SETTING_MODEL).filter(APP_SETTING_MODEL.key == key).first()
-        if row:
-            row.value            = value
-            row.status_code      = STATUS_CODE_ENUM.ACTIVE.value
-            row.deleted_datetime = None
-            row.deleted_by       = None
-            row.updated_by       = actor
-            row.updated_datetime = now
-        else:
-            session.add(
-                APP_SETTING_MODEL(
-                    key           = key
-                    , value       = value
-                    , description = description
-                    , status_code = STATUS_CODE_ENUM.ACTIVE.value
-                    , created_by  = actor
-                )
-            )
+            return None
 
     @classmethod
     def _get_bot_token(cls, session: Session) -> Optional[str]:
-        enc = cls._get_setting(session, _KEY_BOT_TOKEN_ENC, "")
-        if not enc:
+        cfg = cls._get_or_create_config(session, create = False)
+        if not cfg or not cfg.bot_token_enc:
             return None
         try:
-            return decrypt_secret(enc)
+            return decrypt_secret(cfg.bot_token_enc)
         except Exception:
             return None
-
-    @classmethod
-    def _ensure_webhook_secret(cls, session: Session, actor: str = "SYSTEM") -> str:
-        secret = cls._get_setting(session, _KEY_WEBHOOK_SECRET, "")
-        if secret:
-            return secret
-        secret = secrets.token_urlsafe(32)
-        cls._set_setting(session, _KEY_WEBHOOK_SECRET, secret, "Telegram Bot webhook secret token", actor)
-        session.commit()
-        return secret
 
     @staticmethod
     def _tg_post(bot_token: str, method: str, payload: Optional[dict] = None) -> dict:
@@ -138,72 +114,159 @@ class TelegramAuthService:
             raise HTTPException(status_code = status.HTTP_502_BAD_GATEWAY, detail = desc)
         return data.get("result") or {}
 
+    @staticmethod
+    def list_topics(session: Session) -> List[dict]:
+        try:
+            rows = (
+                session.query(TELEGRAM_TOPIC_MODEL)
+                .filter(TELEGRAM_TOPIC_MODEL.deleted_datetime.is_(None))
+                .order_by(TELEGRAM_TOPIC_MODEL.record_order.asc(), TELEGRAM_TOPIC_MODEL.created_datetime.asc())
+                .all()
+            )
+            return [
+                {
+                    "id"             : str(r.id)
+                    , "event_key"    : r.event_key
+                    , "name_km"      : r.name_km
+                    , "name_en"      : r.name_en
+                    , "description_km": r.description_km or ""
+                    , "description_en": r.description_en or ""
+                    , "thread_id"    : r.thread_id
+                    , "is_enabled"   : bool(r.is_enabled)
+                    , "record_order" : r.record_order
+                }
+                for r in rows
+            ]
+        except Exception:
+            session.rollback()
+            return []
+
     @classmethod
     def get_public_config(cls, session: Session) -> dict:
-        enabled      = cls._get_setting(session, _KEY_ENABLED, "false").lower() in ("true", "1", "yes", "on")
-        has_token    = bool(cls._get_bot_token(session))
-        bot_username = cls._get_setting(session, _KEY_BOT_USERNAME, "")
+        cfg       = cls._get_or_create_config(session, create = False)
+        has_token = bool(cls._get_bot_token(session))
+        enabled   = bool(cfg and cfg.login_otp_enabled and has_token)
+        username  = (cfg.bot_username or "").strip() if cfg else ""
         return {
-            "enabled"       : enabled and has_token
-            , "bot_username": bot_username or None
-            , "bot_url"     : f"https://t.me/{bot_username}" if bot_username else None
+            "enabled"       : enabled
+            , "bot_username": username or None
+            , "bot_url"     : f"https://t.me/{username}" if username else None
         }
 
     @classmethod
     def get_admin_config(cls, session: Session) -> dict:
-        enabled      = cls._get_setting(session, _KEY_ENABLED, "false").lower() in ("true", "1", "yes", "on")
-        token        = cls._get_bot_token(session)
-        bot_username = cls._get_setting(session, _KEY_BOT_USERNAME, "")
-        base_url     = (settings.APP_BASE_URL or "").rstrip("/")
-        webhook_url  = f"{base_url}{settings.API_V1_STR}/auth/telegram/webhook" if base_url else ""
+        cfg         = cls._get_or_create_config(session, create = False)
+        token       = cls._get_bot_token(session)
+        username    = (cfg.bot_username or "").strip() if cfg else ""
+        base_url    = (settings.APP_BASE_URL or "").rstrip("/")
+        webhook_url = f"{base_url}{settings.API_V1_STR}/auth/telegram/webhook" if base_url else ""
         return {
-            "enabled"           : enabled
-            , "configured"      : bool(token)
-            , "bot_token_masked": mask_secret(token) if token else ""
-            , "bot_username"    : bot_username
-            , "bot_url"         : f"https://t.me/{bot_username}" if bot_username else ""
-            , "webhook_url"     : webhook_url
+            "enabled"                : bool(cfg.login_otp_enabled) if cfg else False
+            , "login_otp_enabled"    : bool(cfg.login_otp_enabled) if cfg else False
+            , "notifications_enabled": bool(cfg.notifications_enabled) if cfg else False
+            , "configured"           : bool(token)
+            , "bot_token_masked"     : mask_secret(token) if token else ""
+            , "bot_username"         : username
+            , "bot_url"              : f"https://t.me/{username}" if username else ""
+            , "supergroup_chat_id"   : cfg.supergroup_chat_id if cfg else None
+            , "supergroup_title"     : (cfg.supergroup_title or "") if cfg else ""
+            , "otp_expire_seconds"   : int(cfg.otp_expire_seconds or 300) if cfg else 300
+            , "webhook_url"          : webhook_url
+            , "topics"               : cls.list_topics(session)
         }
 
     @classmethod
     def update_admin_config(
         cls
-        , session   : Session
-        , enabled   : Optional[bool]
-        , bot_token : Optional[str]
-        , actor     : str
+        , session               : Session
+        , actor                 : str
+        , login_otp_enabled     : Optional[bool] = None
+        , notifications_enabled : Optional[bool] = None
+        , bot_token             : Optional[str]  = None
+        , supergroup_chat_id    : Optional[int]  = None
+        , supergroup_title      : Optional[str]  = None
+        , otp_expire_seconds    : Optional[int]  = None
     ) -> dict:
-        if enabled is not None:
-            cls._set_setting(
-                session
-                , _KEY_ENABLED
-                , "true" if enabled else "false"
-                , "Enable Telegram Bot phone OTP login"
-                , actor
-            )
+        cfg = cls._get_or_create_config(session, actor = actor, create = True)
+        if not cfg:
+            raise HTTPException(status_code = status.HTTP_500_INTERNAL_SERVER_ERROR, detail = "Telegram config table not initialized.")
+
+        if login_otp_enabled is not None:
+            cfg.login_otp_enabled = bool(login_otp_enabled)
+        if notifications_enabled is not None:
+            cfg.notifications_enabled = bool(notifications_enabled)
+        if supergroup_chat_id is not None:
+            cfg.supergroup_chat_id = supergroup_chat_id
+        if supergroup_title is not None:
+            cfg.supergroup_title = supergroup_title.strip() or None
+        if otp_expire_seconds is not None and 60 <= otp_expire_seconds <= 1800:
+            cfg.otp_expire_seconds = otp_expire_seconds
+
         clean_token = (bot_token or "").strip()
         if clean_token:
-            # Verify token with Telegram getMe and capture bot username
             me = cls._tg_post(clean_token, "getMe")
             username = (me.get("username") or "").strip()
-            cls._set_setting(session, _KEY_BOT_TOKEN_ENC, encrypt_secret(clean_token), "Encrypted Telegram Bot token", actor)
+            cfg.bot_token_enc = encrypt_secret(clean_token)
             if username:
-                cls._set_setting(session, _KEY_BOT_USERNAME, username, "Telegram Bot username", actor)
+                cfg.bot_username = username
+
+        cfg.updated_by       = actor
+        cfg.updated_datetime = utc_now_naive()
         session.commit()
         return cls.get_admin_config(session)
 
     @classmethod
+    def update_topic(
+        cls
+        , session    : Session
+        , topic_id   : UUID
+        , payload    : dict
+        , actor      : str
+    ) -> dict:
+        row = (
+            session.query(TELEGRAM_TOPIC_MODEL)
+            .filter(TELEGRAM_TOPIC_MODEL.id == topic_id, TELEGRAM_TOPIC_MODEL.deleted_datetime.is_(None))
+            .first()
+        )
+        if not row:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "Telegram topic not found.")
+        for field in ("thread_id", "is_enabled", "name_km", "name_en"):
+            if field in payload:
+                val = payload[field]
+                if isinstance(val, str):
+                    val = val.strip()
+                setattr(row, field, val)
+        row.updated_by       = actor
+        row.updated_datetime = utc_now_naive()
+        session.commit()
+        session.refresh(row)
+        return {
+            "id"             : str(row.id)
+            , "event_key"    : row.event_key
+            , "name_km"      : row.name_km
+            , "name_en"      : row.name_en
+            , "description_km": row.description_km or ""
+            , "description_en": row.description_en or ""
+            , "thread_id"    : row.thread_id
+            , "is_enabled"   : bool(row.is_enabled)
+            , "record_order" : row.record_order
+        }
+
+    @classmethod
     def setup_webhook(cls, session: Session, actor: str) -> dict:
+        cfg   = cls._get_or_create_config(session, actor = actor, create = True)
         token = cls._get_bot_token(session)
-        if not token:
+        if not cfg or not token:
             raise HTTPException(status_code = status.HTTP_400_BAD_REQUEST, detail = "Telegram Bot token is not configured.")
+
         me       = cls._tg_post(token, "getMe")
         username = (me.get("username") or "").strip()
         if username:
-            cls._set_setting(session, _KEY_BOT_USERNAME, username, "Telegram Bot username", actor)
+            cfg.bot_username = username
+        if not cfg.webhook_secret:
+            cfg.webhook_secret = secrets.token_urlsafe(32)
 
-        secret      = cls._ensure_webhook_secret(session, actor)
-        base_url    = (settings.APP_BASE_URL or "").rstrip("/")
+        base_url = (settings.APP_BASE_URL or "").rstrip("/")
         if not base_url:
             raise HTTPException(status_code = status.HTTP_400_BAD_REQUEST, detail = "APP_BASE_URL is not configured.")
         webhook_url = f"{base_url}{settings.API_V1_STR}/auth/telegram/webhook"
@@ -212,21 +275,86 @@ class TelegramAuthService:
             , "setWebhook"
             , {
                 "url"              : webhook_url
-                , "secret_token"   : secret
+                , "secret_token"   : cfg.webhook_secret
                 , "allowed_updates": ["message"]
             }
         )
+        cfg.updated_by       = actor
+        cfg.updated_datetime = utc_now_naive()
         session.commit()
         return {
             "ok"            : True
-            , "bot_username": username
-            , "bot_url"     : f"https://t.me/{username}" if username else ""
+            , "bot_username": cfg.bot_username or ""
+            , "bot_url"     : f"https://t.me/{cfg.bot_username}" if cfg.bot_username else ""
             , "webhook_url" : webhook_url
         }
 
     @classmethod
+    def send_topic_message(cls, session: Session, event_key: str, text: str, force_test: bool = False) -> bool:
+        """Send an HTML message to a configured Supergroup topic. Safe no-op unless force_test=True."""
+        cfg   = cls._get_or_create_config(session, create = False)
+        token = cls._get_bot_token(session)
+        if not cfg or not token or not cfg.supergroup_chat_id:
+            if force_test:
+                raise HTTPException(status_code = status.HTTP_400_BAD_REQUEST, detail = "Configure Bot Token and Supergroup Chat ID first.")
+            return False
+        if not force_test and not cfg.notifications_enabled:
+            return False
+
+        topic = (
+            session.query(TELEGRAM_TOPIC_MODEL)
+            .filter(
+                TELEGRAM_TOPIC_MODEL.event_key == event_key
+                , TELEGRAM_TOPIC_MODEL.deleted_datetime.is_(None)
+            )
+            .first()
+        )
+        if not topic or (not force_test and not topic.is_enabled):
+            if force_test:
+                raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "Telegram topic not found.")
+            return False
+
+        payload: Dict[str, Any] = {
+            "chat_id"     : cfg.supergroup_chat_id
+            , "parse_mode": "HTML"
+            , "text"      : text
+        }
+        if topic.thread_id:
+            payload["message_thread_id"] = topic.thread_id
+
+        try:
+            cls._tg_post(token, "sendMessage", payload)
+            return True
+        except HTTPException:
+            if force_test:
+                raise
+            return False
+
+    @classmethod
+    def test_topic(cls, session: Session, event_key: str, actor: str) -> dict:
+        topic = (
+            session.query(TELEGRAM_TOPIC_MODEL)
+            .filter(TELEGRAM_TOPIC_MODEL.event_key == event_key, TELEGRAM_TOPIC_MODEL.deleted_datetime.is_(None))
+            .first()
+        )
+        if not topic:
+            raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "Telegram topic not found.")
+        cls.send_topic_message(
+            session
+            , event_key  = event_key
+            , force_test = True
+            , text       = (
+                f"✅ <b>តេស្តការភ្ជាប់ប្រព័ន្ធ MSM ជោគជ័យ!</b>\n"
+                f"Topic: <b>{topic.name_km}</b> (<code>{topic.event_key}</code>)\n"
+                f"Triggered by: @{actor}"
+            )
+        )
+        return {"ok": True, "event_key": event_key, "thread_id": topic.thread_id}
+
+    @classmethod
     def handle_webhook(cls, session: Session, secret_header: Optional[str], update: Dict[str, Any]) -> dict:
-        expected_secret = cls._get_setting(session, _KEY_WEBHOOK_SECRET, "")
+        cfg = cls._get_or_create_config(session, create = False)
+        expected_secret = cfg.webhook_secret if cfg else ""
         if not expected_secret or not secret_header or not hmac.compare_digest(expected_secret, secret_header):
             raise HTTPException(status_code = status.HTTP_403_FORBIDDEN, detail = "Invalid Telegram webhook secret.")
 
@@ -238,20 +366,44 @@ class TelegramAuthService:
         if not isinstance(msg, dict):
             return {"ok": True}
 
-        chat    = msg.get("chat") or {}
-        sender  = msg.get("from") or {}
-        chat_id = chat.get("id")
-        from_id = sender.get("id")
-        tg_user = sender.get("username")
-        text    = (msg.get("text") or "").strip()
-        contact = msg.get("contact")
+        chat      = msg.get("chat") or {}
+        sender    = msg.get("from") or {}
+        chat_id   = chat.get("id")
+        chat_type = chat.get("type") or ""
+        thread_id = msg.get("message_thread_id")
+        from_id   = sender.get("id")
+        tg_user   = sender.get("username")
+        text      = (msg.get("text") or "").strip()
+        contact   = msg.get("contact")
 
         if not chat_id:
             return {"ok": True}
 
-        # 1. Contact shared -> link Telegram account by verified phone number
+        # 0. /topicid inside a Supergroup -> report chat_id & message_thread_id (and auto-capture supergroup_chat_id!)
+        if chat_type in ("group", "supergroup"):
+            if text.startswith("/topicid"):
+                if cfg and not cfg.supergroup_chat_id:
+                    cfg.supergroup_chat_id = chat_id
+                    if chat.get("title"):
+                        cfg.supergroup_title = chat.get("title")
+                    session.commit()
+                reply_payload: Dict[str, Any] = {
+                    "chat_id"     : chat_id
+                    , "parse_mode": "HTML"
+                    , "text"      : (
+                        f"📌 <b>Telegram Topic Info</b>\n"
+                        f"Group: <b>{chat.get('title') or 'Supergroup'}</b>\n"
+                        f"Chat ID: <code>{chat_id}</code>\n"
+                        f"Topic Thread ID: <code>{thread_id or 'General (None)'}</code>"
+                    )
+                }
+                if thread_id:
+                    reply_payload["message_thread_id"] = thread_id
+                cls._tg_post(token, "sendMessage", reply_payload)
+            return {"ok": True, "chat_id": chat_id, "thread_id": thread_id}
+
+        # 1. Private chat contact shared -> link Telegram account by verified phone number
         if isinstance(contact, dict):
-            # Security: ensure the sender shared THEIR OWN phone number, not someone else's contact card
             if contact.get("user_id") != from_id:
                 cls._tg_post(
                     token
@@ -294,7 +446,6 @@ class TelegramAuthService:
                 )
                 return {"ok": True, "linked": False}
 
-            # Detach previous user if same telegram_user_id was linked elsewhere
             if from_id:
                 session.query(USER_MODEL).filter(
                     USER_MODEL.telegram_user_id == from_id
@@ -321,9 +472,14 @@ class TelegramAuthService:
                     )
                 }
             )
+            cls.send_topic_message(
+                session
+                , "AUTH_AUDIT"
+                , f"🔗 <b>Telegram Linked</b>\nUser: {user.full_name_kh or user.full_name} (@{user.username})\nPhone: <code>{mask_phone(norm_phone)}</code>"
+            )
             return {"ok": True, "linked": True, "username": user.username}
 
-        # 2. /start or any text -> ask user to tap "Share Phone Number" button
+        # 2. Private chat /start or text -> ask user to tap "Share Phone Number" button
         if text.startswith("/start") or text:
             cls._tg_post(
                 token
@@ -349,8 +505,8 @@ class TelegramAuthService:
 
     @classmethod
     def request_otp(cls, session: Session, raw_phone: str, ip_address: Optional[str] = None) -> dict:
-        cfg = cls.get_public_config(session)
-        if not cfg["enabled"]:
+        cfg_pub = cls.get_public_config(session)
+        if not cfg_pub["enabled"]:
             raise HTTPException(status_code = status.HTTP_403_FORBIDDEN, detail = "Telegram OTP login is currently disabled.")
 
         norm_phone = normalize_phone(raw_phone)
@@ -384,47 +540,49 @@ class TelegramAuthService:
             return {
                 "sent"          : False
                 , "needs_link"  : True
-                , "bot_username": cfg["bot_username"]
-                , "bot_url"     : cfg["bot_url"]
+                , "bot_username": cfg_pub["bot_username"]
+                , "bot_url"     : cfg_pub["bot_url"]
                 , "masked_phone": mask_phone(norm_phone)
             }
 
-        token = cls._get_bot_token(session)
+        cfg_row = cls._get_or_create_config(session, create = False)
+        token   = cls._get_bot_token(session)
         if not token:
             raise HTTPException(status_code = status.HTTP_503_SERVICE_UNAVAILABLE, detail = "Telegram Bot is not configured.")
 
-        now = utc_now_naive()
-        # Invalidate previous unconsumed OTPs for this phone
+        expire_seconds = int(cfg_row.otp_expire_seconds or 300) if cfg_row else 300
+        now            = utc_now_naive()
         session.query(AUTH_OTP_MODEL).filter(
             AUTH_OTP_MODEL.phone_number == norm_phone
             , AUTH_OTP_MODEL.consumed_at.is_(None)
             , AUTH_OTP_MODEL.deleted_datetime.is_(None)
         ).update({AUTH_OTP_MODEL.consumed_at: now}, synchronize_session = False)
 
-        code = f"{secrets.randbelow(1_000_000):06d}"
+        code    = f"{secrets.randbelow(1_000_000):06d}"
         otp_row = AUTH_OTP_MODEL(
             user_id        = user.id
             , phone_number = norm_phone
             , channel      = "TELEGRAM_BOT"
             , code_hash    = hash_token(f"{norm_phone}:{code}")
             , attempts     = 0
-            , expires_at   = now + timedelta(seconds = OTP_EXPIRE_SECONDS)
+            , expires_at   = now + timedelta(seconds = expire_seconds)
             , ip_address   = ip_address
             , created_by   = user.username
         )
         session.add(otp_row)
         session.flush()
 
+        mins = max(1, expire_seconds // 60)
         cls._tg_post(
             token
             , "sendMessage"
             , {
-                "chat_id"   : user.telegram_chat_id
+                "chat_id"     : user.telegram_chat_id
                 , "parse_mode": "HTML"
-                , "text"    : (
+                , "text"      : (
                     f"🔐 <b>លេខកូដចូលប្រព័ន្ធ (OTP): <code>{code}</code></b>\n\n"
                     f"គណនី៖ {user.full_name_kh or user.full_name} (@{user.username})\n"
-                    "សុពលភាព៖ ៥ នាទី។ សូមកុំចែករំលែកលេខកូដនេះដល់អ្នកដទៃ។"
+                    f"សុពលភាព៖ {mins} នាទី។ សូមកុំចែករំលែកលេខកូដនេះដល់អ្នកដទៃ។"
                 )
             }
         )
@@ -435,7 +593,7 @@ class TelegramAuthService:
         return {
             "sent"          : True
             , "needs_link"  : False
-            , "expires_in"  : OTP_EXPIRE_SECONDS
+            , "expires_in"  : expire_seconds
             , "masked_phone": mask_phone(norm_phone)
         }
 
@@ -463,7 +621,7 @@ class TelegramAuthService:
             rate_keys.append(f"tg_verify:ip:{ip_address}")
         login_rate_limiter.enforce(rate_keys)
 
-        now = utc_now_naive()
+        now     = utc_now_naive()
         otp_row = (
             session.query(AUTH_OTP_MODEL)
             .filter(

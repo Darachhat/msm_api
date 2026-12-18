@@ -1,7 +1,7 @@
 from typing import List, Optional
 import uuid
 
-from sqlalchemy                     import Boolean, ForeignKey, Integer, SmallInteger, String, Text
+from sqlalchemy                     import BigInteger, Boolean, ForeignKey, Integer, SmallInteger, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm                 import Mapped, mapped_column, relationship
 
@@ -385,3 +385,38 @@ class UI_FONT_MODEL(Base):
     css_family     : Mapped[str]       = mapped_column(String(255), nullable=False)
     is_recommended : Mapped[bool]      = mapped_column(Boolean, nullable=False, default=False)
     record_order   : Mapped[int]       = mapped_column(SmallInteger, nullable=False, default=0)
+
+
+class TELEGRAM_CONFIG_MODEL(Base):
+    """base_data.telegram_config — Encrypted Telegram Bot credentials, Supergroup chat_id, and feature toggles."""
+
+    __tablename__  = "telegram_config"
+    __table_args__ = {"schema": "base_data"}
+
+    id                    : Mapped[uuid.UUID]     = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    code                  : Mapped[str]           = mapped_column(String(50), nullable=False, unique=True, default="DEFAULT")
+    bot_username          : Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    bot_token_enc         : Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    webhook_secret        : Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    supergroup_chat_id    : Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    supergroup_title      : Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    login_otp_enabled     : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True)
+    notifications_enabled : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True)
+    otp_expire_seconds    : Mapped[int]           = mapped_column(Integer, nullable=False, default=300)
+
+
+class TELEGRAM_TOPIC_MODEL(Base):
+    """base_data.telegram_topic — Supergroup forum topic routing per event_key."""
+
+    __tablename__  = "telegram_topic"
+    __table_args__ = {"schema": "base_data"}
+
+    id             : Mapped[uuid.UUID]     = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    event_key      : Mapped[str]           = mapped_column(String(50), nullable=False, unique=True)
+    name_km        : Mapped[str]           = mapped_column(String(150), nullable=False)
+    name_en        : Mapped[str]           = mapped_column(String(150), nullable=False)
+    description_km : Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    description_en : Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    thread_id      : Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    is_enabled     : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True)
+    record_order   : Mapped[int]           = mapped_column(SmallInteger, nullable=False, default=0)

@@ -441,5 +441,17 @@ class UIConfigResponse(BaseModel):
 
 
 class TelegramConfigUpdate(BaseModel):
-    enabled   : Optional[bool] = None
-    bot_token : Optional[str]  = Field(None, max_length = 200)
+    enabled               : Optional[bool] = None
+    login_otp_enabled     : Optional[bool] = None
+    notifications_enabled : Optional[bool] = None
+    bot_token             : Optional[str]  = Field(None, max_length = 200)
+    supergroup_chat_id    : Optional[int]  = None
+    supergroup_title      : Optional[str]  = Field(None, max_length = 255)
+    otp_expire_seconds    : Optional[int]  = Field(None, ge = 60, le = 1800)
+
+
+class TelegramTopicUpdate(BaseModel):
+    thread_id  : Optional[int]  = None
+    is_enabled : Optional[bool] = None
+    name_km    : Optional[str]  = Field(None, min_length = 1, max_length = 150)
+    name_en    : Optional[str]  = Field(None, min_length = 1, max_length = 150)
