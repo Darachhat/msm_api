@@ -155,6 +155,20 @@ class SettingService:
             , f"role_code: {user.role_code}"
             , f"actor: {actor}"
         )
+        from app.services.telegram_messenger import TelegramMessenger
+        TelegramMessenger.notify(
+            event_key = "AUTH_AUDIT"
+            , title   = "New Staff Account Created"
+            , level   = "SUCCESS"
+            , actor   = actor
+            , fields  = {
+                "Event"   : "USER_CREATED"
+                , "User"  : f"{user.full_name_kh or user.full_name} (@{user.username})"
+                , "Role"  : user.role_code
+                , "Dept"  : user.department_code or "ALL"
+                , "By"    : f"@{actor}"
+            }
+        )
         return user
 
 

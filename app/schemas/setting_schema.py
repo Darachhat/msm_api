@@ -448,10 +448,12 @@ class TelegramConfigUpdate(BaseModel):
     supergroup_chat_id    : Optional[int]  = None
     supergroup_title      : Optional[str]  = Field(None, max_length = 255)
     otp_expire_seconds    : Optional[int]  = Field(None, ge = 60, le = 1800)
+    default_template      : Optional[str]  = Field(None, max_length = 3000)
 
 
 class TelegramTopicUpdate(BaseModel):
-    thread_id  : Optional[int]  = None
-    is_enabled : Optional[bool] = None
-    name_km    : Optional[str]  = Field(None, min_length = 1, max_length = 150)
-    name_en    : Optional[str]  = Field(None, min_length = 1, max_length = 150)
+    thread_id        : Optional[int]  = None
+    is_enabled       : Optional[bool] = None
+    name_km          : Optional[str]  = Field(None, min_length = 1, max_length = 150)
+    name_en          : Optional[str]  = Field(None, min_length = 1, max_length = 150)
+    message_template : Optional[str]  = Field(None, max_length = 3000)

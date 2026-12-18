@@ -403,6 +403,7 @@ class TELEGRAM_CONFIG_MODEL(Base):
     login_otp_enabled     : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True)
     notifications_enabled : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True)
     otp_expire_seconds    : Mapped[int]           = mapped_column(Integer, nullable=False, default=300)
+    default_template      : Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
 class TELEGRAM_TOPIC_MODEL(Base):
@@ -411,12 +412,13 @@ class TELEGRAM_TOPIC_MODEL(Base):
     __tablename__  = "telegram_topic"
     __table_args__ = {"schema": "base_data"}
 
-    id             : Mapped[uuid.UUID]     = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    event_key      : Mapped[str]           = mapped_column(String(50), nullable=False, unique=True)
-    name_km        : Mapped[str]           = mapped_column(String(150), nullable=False)
-    name_en        : Mapped[str]           = mapped_column(String(150), nullable=False)
-    description_km : Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    description_en : Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    thread_id      : Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
-    is_enabled     : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True)
-    record_order   : Mapped[int]           = mapped_column(SmallInteger, nullable=False, default=0)
+    id               : Mapped[uuid.UUID]     = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    event_key        : Mapped[str]           = mapped_column(String(50), nullable=False, unique=True)
+    name_km          : Mapped[str]           = mapped_column(String(150), nullable=False)
+    name_en          : Mapped[str]           = mapped_column(String(150), nullable=False)
+    description_km   : Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    description_en   : Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    thread_id        : Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    is_enabled       : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True)
+    message_template : Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    record_order     : Mapped[int]           = mapped_column(SmallInteger, nullable=False, default=0)

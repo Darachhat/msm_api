@@ -4,9 +4,29 @@ from uuid   import UUID
 from sqlalchemy     import or_
 from sqlalchemy.orm import Session
 
-from app.core.constants    import utc_now_naive
-from app.core.enum         import is_admin_role
-from app.models.data_model import NOTIFICATION_MODEL
+from app.core.constants             import utc_now_naive
+from app.core.enum                  import is_admin_role
+from app.models.data_model          import NOTIFICATION_MODEL
+from app.services.telegram_messenger import TelegramMessenger
+
+
+_ENTITY_TOPIC_MAP = {
+    "STOCK"       : "STOCK_ALERTS"
+    , "MEDICINE"  : "STOCK_ALERTS"
+    , "DISPENSING": "USAGE_ACTIVITY"
+    , "PATIENT"   : "USAGE_ACTIVITY"
+    , "SESSION"   : "SOC_ALERTS"
+    , "REPORT"    : "REPORTS"
+    , "USER"      : "AUTH_AUDIT"
+}
+
+_ACTION_LEVEL_MAP = {
+    "OUT_OF_STOCK": "WARNING"
+    , "DELETE"    : "WARNING"
+    , "AUTO_ASSIGN": "SUCCESS"
+    , "ADD"       : "INFO"
+    , "UPDATE"    : "INFO"
+}
 
 
 class NotificationService:
@@ -41,6 +61,26 @@ class NotificationService:
         if commit:
             session.commit()
             session.refresh(row)
+
+        act_up    = (action or "").strip().upper()
+        ent_up    = (entity_type or "").strip().upper()
+        event_key = "STOCK_ALERTS" if act_up == "OUT_OF_STOCK" else (
+            "USAGE_ACTIVITY" if act_up == "AUTO_ASSIGN" else _ENTITY_TOPIC_MAP.get(ent_up)
+        )
+        if event_key:
+            TelegramMessenger.notify(
+                event_key = event_key
+                , title   = title_kh or title
+                , level   = _ACTION_LEVEL_MAP.get(act_up, "INFO")
+                , summary = message_kh or message
+                , actor   = actor_username or "SYSTEM"
+                , fields  = {
+                    "Action"  : act_up
+                    , "Module": ent_up
+                    , "Actor" : f"@{actor_username}" if actor_username else "SYSTEM"
+                    , "Detail": message or message_kh or title
+                }
+            )
         return row
 
     @staticmethod

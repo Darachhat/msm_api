@@ -198,6 +198,20 @@ def generate_report(
 ):
     PermissionService.enforce_department_scope(current_user, payload.department_code)
     export_row = ExcelReportService.generate_report(session, payload, current_user.username)
+    from app.services.telegram_messenger import TelegramMessenger
+    TelegramMessenger.notify(
+        event_key = "REPORTS"
+        , title   = f"Report Generated: {payload.report_type}"
+        , level   = "SUCCESS"
+        , actor   = current_user.username
+        , fields  = {
+            "Report"    : str(payload.report_type)
+            , "Period"  : f"{payload.start_date} -> {payload.end_date}"
+            , "Dept"    : payload.department_code or "ALL"
+            , "File"    : getattr(export_row, "file_name", "") or ""
+            , "By"      : f"@{current_user.username}"
+        }
+    )
     return IResponseBase(
         data      = ReportExportResponse.model_validate(export_row)
         , message = "Report generated and uploaded to R2 successfully"

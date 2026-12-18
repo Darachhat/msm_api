@@ -874,6 +874,7 @@ def update_telegram_config(
         , supergroup_chat_id    = payload.supergroup_chat_id
         , supergroup_title      = payload.supergroup_title
         , otp_expire_seconds    = payload.otp_expire_seconds
+        , default_template      = payload.default_template
     )
     return IResponseBase(data = cfg, message = "Telegram configuration updated")
 

@@ -7,9 +7,10 @@ from sqlalchemy.orm import Session
 
 from app.core.config       import settings
 from app.core.constants    import utc_now_naive
-from app.core.enum         import STATUS_CODE_ENUM
-from app.core.log          import logger
-from app.core.rate_limiter import login_rate_limiter, register_rate_limiter
+from app.core.enum                  import STATUS_CODE_ENUM
+from app.core.log                   import logger
+from app.core.rate_limiter          import login_rate_limiter, register_rate_limiter
+from app.services.telegram_messenger import TelegramMessenger
 from app.core.security     import (
     create_access_token
     , generate_csrf_token
@@ -80,6 +81,21 @@ class AuthService:
             logger.warn(log_line)
         else:
             logger.info(log_line)
+
+        if event_status == "ALERT" or event_type in ("LOGIN_RATE_LIMITED", "TOKEN_REFRESH_REUSE", "TOKEN_REFRESH_UNKNOWN"):
+            TelegramMessenger.notify(
+                event_key = "SOC_ALERTS"
+                , title   = f"Security Event: {event_type}"
+                , level   = "CRITICAL" if event_status == "ALERT" else "WARNING"
+                , actor   = username or "SYSTEM"
+                , fields  = {
+                    "Event"   : event_type
+                    , "Status": event_status
+                    , "User"  : f"@{username}" if username else str(user_id or "unknown")
+                    , "IP"    : ip_address or "unknown"
+                    , "Detail": detail or ""
+                }
+            )
 
 
     @staticmethod

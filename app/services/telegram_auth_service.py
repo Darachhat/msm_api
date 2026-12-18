@@ -1,4 +1,5 @@
 from datetime import timedelta
+import html
 import hmac
 import re
 import secrets
@@ -9,16 +10,17 @@ from fastapi        import HTTPException, status
 import httpx
 from sqlalchemy.orm import Session
 
-from app.core.config            import settings
-from app.core.constants         import utc_now_naive
-from app.core.enum              import STATUS_CODE_ENUM
-from app.core.log               import logger
-from app.core.rate_limiter      import login_rate_limiter
-from app.core.security          import decrypt_secret, encrypt_secret, hash_token, mask_secret
-from app.models.base_data_model import TELEGRAM_CONFIG_MODEL, TELEGRAM_TOPIC_MODEL
-from app.models.data_model      import AUTH_OTP_MODEL, USER_MODEL
-from app.schemas.auth_schema    import AccessTokenResponse
-from app.services.auth_service  import AuthService
+from app.core.config                import settings
+from app.core.constants             import utc_now_naive
+from app.core.enum                  import STATUS_CODE_ENUM
+from app.core.log                   import logger
+from app.core.rate_limiter          import login_rate_limiter
+from app.core.security              import decrypt_secret, encrypt_secret, hash_token, mask_secret
+from app.models.base_data_model     import TELEGRAM_CONFIG_MODEL, TELEGRAM_TOPIC_MODEL
+from app.models.data_model          import AUTH_OTP_MODEL, USER_MODEL
+from app.schemas.auth_schema        import AccessTokenResponse
+from app.services.auth_service      import AuthService
+from app.services.telegram_messenger import DEFAULT_PRE_TEMPLATE, TelegramMessenger, render_pre_card
 
 TELEGRAM_API_BASE = "https://api.telegram.org"
 OTP_MAX_ATTEMPTS  = 5
@@ -125,15 +127,16 @@ class TelegramAuthService:
             )
             return [
                 {
-                    "id"             : str(r.id)
-                    , "event_key"    : r.event_key
-                    , "name_km"      : r.name_km
-                    , "name_en"      : r.name_en
-                    , "description_km": r.description_km or ""
-                    , "description_en": r.description_en or ""
-                    , "thread_id"    : r.thread_id
-                    , "is_enabled"   : bool(r.is_enabled)
-                    , "record_order" : r.record_order
+                    "id"                : str(r.id)
+                    , "event_key"       : r.event_key
+                    , "name_km"         : r.name_km
+                    , "name_en"         : r.name_en
+                    , "description_km"  : r.description_km or ""
+                    , "description_en"  : r.description_en or ""
+                    , "thread_id"       : r.thread_id
+                    , "is_enabled"      : bool(r.is_enabled)
+                    , "message_template": r.message_template or ""
+                    , "record_order"    : r.record_order
                 }
                 for r in rows
             ]
@@ -161,18 +164,20 @@ class TelegramAuthService:
         base_url    = (settings.APP_BASE_URL or "").rstrip("/")
         webhook_url = f"{base_url}{settings.API_V1_STR}/auth/telegram/webhook" if base_url else ""
         return {
-            "enabled"                : bool(cfg.login_otp_enabled) if cfg else False
-            , "login_otp_enabled"    : bool(cfg.login_otp_enabled) if cfg else False
-            , "notifications_enabled": bool(cfg.notifications_enabled) if cfg else False
-            , "configured"           : bool(token)
-            , "bot_token_masked"     : mask_secret(token) if token else ""
-            , "bot_username"         : username
-            , "bot_url"              : f"https://t.me/{username}" if username else ""
-            , "supergroup_chat_id"   : cfg.supergroup_chat_id if cfg else None
-            , "supergroup_title"     : (cfg.supergroup_title or "") if cfg else ""
-            , "otp_expire_seconds"   : int(cfg.otp_expire_seconds or 300) if cfg else 300
-            , "webhook_url"          : webhook_url
-            , "topics"               : cls.list_topics(session)
+            "enabled"                  : bool(cfg.login_otp_enabled) if cfg else False
+            , "login_otp_enabled"      : bool(cfg.login_otp_enabled) if cfg else False
+            , "notifications_enabled"  : bool(cfg.notifications_enabled) if cfg else False
+            , "configured"             : bool(token)
+            , "bot_token_masked"       : mask_secret(token) if token else ""
+            , "bot_username"           : username
+            , "bot_url"                : f"https://t.me/{username}" if username else ""
+            , "supergroup_chat_id"     : cfg.supergroup_chat_id if cfg else None
+            , "supergroup_title"       : (cfg.supergroup_title or "") if cfg else ""
+            , "otp_expire_seconds"     : int(cfg.otp_expire_seconds or 300) if cfg else 300
+            , "default_template"       : (cfg.default_template or "") if cfg else ""
+            , "system_default_template": DEFAULT_PRE_TEMPLATE
+            , "webhook_url"            : webhook_url
+            , "topics"                 : cls.list_topics(session)
         }
 
     @classmethod
@@ -186,6 +191,7 @@ class TelegramAuthService:
         , supergroup_chat_id    : Optional[int]  = None
         , supergroup_title      : Optional[str]  = None
         , otp_expire_seconds    : Optional[int]  = None
+        , default_template      : Optional[str]  = None
     ) -> dict:
         cfg = cls._get_or_create_config(session, actor = actor, create = True)
         if not cfg:
@@ -201,6 +207,8 @@ class TelegramAuthService:
             cfg.supergroup_title = supergroup_title.strip() or None
         if otp_expire_seconds is not None and 60 <= otp_expire_seconds <= 1800:
             cfg.otp_expire_seconds = otp_expire_seconds
+        if default_template is not None:
+            cfg.default_template = default_template.strip() or None
 
         clean_token = (bot_token or "").strip()
         if clean_token:
@@ -230,26 +238,29 @@ class TelegramAuthService:
         )
         if not row:
             raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "Telegram topic not found.")
-        for field in ("thread_id", "is_enabled", "name_km", "name_en"):
+        for field in ("thread_id", "is_enabled", "name_km", "name_en", "message_template"):
             if field in payload:
                 val = payload[field]
                 if isinstance(val, str):
                     val = val.strip()
+                    if field == "message_template" and not val:
+                        val = None
                 setattr(row, field, val)
         row.updated_by       = actor
         row.updated_datetime = utc_now_naive()
         session.commit()
         session.refresh(row)
         return {
-            "id"             : str(row.id)
-            , "event_key"    : row.event_key
-            , "name_km"      : row.name_km
-            , "name_en"      : row.name_en
-            , "description_km": row.description_km or ""
-            , "description_en": row.description_en or ""
-            , "thread_id"    : row.thread_id
-            , "is_enabled"   : bool(row.is_enabled)
-            , "record_order" : row.record_order
+            "id"                : str(row.id)
+            , "event_key"       : row.event_key
+            , "name_km"         : row.name_km
+            , "name_en"         : row.name_en
+            , "description_km"  : row.description_km or ""
+            , "description_en"  : row.description_en or ""
+            , "thread_id"       : row.thread_id
+            , "is_enabled"      : bool(row.is_enabled)
+            , "message_template": row.message_template or ""
+            , "record_order"    : row.record_order
         }
 
     @classmethod
@@ -282,6 +293,17 @@ class TelegramAuthService:
         cfg.updated_by       = actor
         cfg.updated_datetime = utc_now_naive()
         session.commit()
+        TelegramMessenger.notify(
+            event_key  = "SYSTEM_ERRORS"
+            , title    = "Telegram Webhook Registered"
+            , level    = "SUCCESS"
+            , actor    = actor
+            , fields   = {
+                "Bot"       : f"@{cfg.bot_username}"
+                , "Webhook" : webhook_url
+                , "By"      : f"@{actor}"
+            }
+        )
         return {
             "ok"            : True
             , "bot_username": cfg.bot_username or ""
@@ -339,15 +361,21 @@ class TelegramAuthService:
         )
         if not topic:
             raise HTTPException(status_code = status.HTTP_404_NOT_FOUND, detail = "Telegram topic not found.")
-        cls.send_topic_message(
-            session
-            , event_key  = event_key
+        TelegramMessenger.notify(
+            event_key    = event_key
+            , title      = topic.name_km or topic.name_en
+            , level      = "SUCCESS"
+            , summary    = "តេស្តការភ្ជាប់ប្រព័ន្ធ MSM ជោគជ័យ!"
+            , fields     = {
+                "Topic"     : topic.event_key
+                , "Thread"  : str(topic.thread_id or "General")
+                , "Actor"   : f"@{actor}"
+                , "Status"  : "ONLINE"
+            }
+            , actor      = actor
+            , session    = session
+            , async_send = False
             , force_test = True
-            , text       = (
-                f"✅ <b>តេស្តការភ្ជាប់ប្រព័ន្ធ MSM ជោគជ័យ!</b>\n"
-                f"Topic: <b>{topic.name_km}</b> (<code>{topic.event_key}</code>)\n"
-                f"Triggered by: @{actor}"
-            )
         )
         return {"ok": True, "event_key": event_key, "thread_id": topic.thread_id}
 
@@ -390,11 +418,16 @@ class TelegramAuthService:
                 reply_payload: Dict[str, Any] = {
                     "chat_id"     : chat_id
                     , "parse_mode": "HTML"
-                    , "text"      : (
-                        f"📌 <b>Telegram Topic Info</b>\n"
-                        f"Group: <b>{chat.get('title') or 'Supergroup'}</b>\n"
-                        f"Chat ID: <code>{chat_id}</code>\n"
-                        f"Topic Thread ID: <code>{thread_id or 'General (None)'}</code>"
+                    , "text"      : render_pre_card(
+                        title         = "Telegram Topic Info"
+                        , level       = "INFO"
+                        , icon        = "📌"
+                        , group_title = chat.get("title") or "Supergroup"
+                        , fields      = {
+                            "Group"     : chat.get("title") or "Supergroup"
+                            , "Chat ID" : str(chat_id)
+                            , "Thread"  : str(thread_id or "General (None)")
+                        }
                     )
                 }
                 if thread_id:
@@ -472,10 +505,17 @@ class TelegramAuthService:
                     )
                 }
             )
-            cls.send_topic_message(
-                session
-                , "AUTH_AUDIT"
-                , f"🔗 <b>Telegram Linked</b>\nUser: {user.full_name_kh or user.full_name} (@{user.username})\nPhone: <code>{mask_phone(norm_phone)}</code>"
+            TelegramMessenger.notify(
+                event_key = "AUTH_AUDIT"
+                , title   = "Telegram Account Linked"
+                , level   = "SUCCESS"
+                , actor   = user.username
+                , fields  = {
+                    "Event"     : "TELEGRAM_LINKED"
+                    , "User"    : f"{user.full_name_kh or user.full_name} (@{user.username})"
+                    , "Phone"   : mask_phone(norm_phone)
+                    , "Telegram": f"@{tg_user}" if tg_user else str(from_id or "")
+                }
             )
             return {"ok": True, "linked": True, "username": user.username}
 
@@ -573,6 +613,8 @@ class TelegramAuthService:
         session.flush()
 
         mins = max(1, expire_seconds // 60)
+        safe_name = html.escape(user.full_name_kh or user.full_name or user.username)
+        safe_user = html.escape(user.username)
         cls._tg_post(
             token
             , "sendMessage"
@@ -580,9 +622,13 @@ class TelegramAuthService:
                 "chat_id"     : user.telegram_chat_id
                 , "parse_mode": "HTML"
                 , "text"      : (
-                    f"🔐 <b>លេខកូដចូលប្រព័ន្ធ (OTP): <code>{code}</code></b>\n\n"
-                    f"គណនី៖ {user.full_name_kh or user.full_name} (@{user.username})\n"
-                    f"សុពលភាព៖ {mins} នាទី។ សូមកុំចែករំលែកលេខកូដនេះដល់អ្នកដទៃ។"
+                    f"<pre>🔐 លេខកូដចូលប្រព័ន្ធ (MSM OTP)\n"
+                    f"──────────────────────────────\n"
+                    f"OTP Code : {code}\n"
+                    f"Account  : {safe_name} (@{safe_user})\n"
+                    f"Expires  : {mins} នាទី (min)\n"
+                    f"──────────────────────────────\n"
+                    f"សូមកុំចែករំលែកលេខកូដនេះដល់អ្នកដទៃ</pre>"
                 )
             }
         )
@@ -686,5 +732,17 @@ class TelegramAuthService:
             , is_mobile  = is_mobile
             , ip_address = ip_address
             , user_agent = user_agent
+        )
+        TelegramMessenger.notify(
+            event_key = "AUTH_AUDIT"
+            , title   = "Telegram OTP Login"
+            , level   = "INFO"
+            , actor   = user.username
+            , fields  = {
+                "Event"  : "TELEGRAM_OTP_LOGIN"
+                , "User" : f"{user.full_name_kh or user.full_name} (@{user.username})"
+                , "Phone": mask_phone(norm_phone)
+                , "IP"   : ip_address or "unknown"
+            }
         )
         return token_data, raw_refresh
