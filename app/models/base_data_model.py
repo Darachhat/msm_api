@@ -401,8 +401,11 @@ class TELEGRAM_CONFIG_MODEL(Base):
     supergroup_chat_id    : Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     supergroup_title      : Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     login_otp_enabled     : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True)
+    login_sso_enabled     : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True)
     notifications_enabled : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True)
     otp_expire_seconds    : Mapped[int]           = mapped_column(Integer, nullable=False, default=300)
+    oidc_client_id        : Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    oidc_client_secret_enc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     default_template      : Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 

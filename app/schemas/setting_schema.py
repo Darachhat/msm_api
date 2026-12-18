@@ -443,8 +443,11 @@ class UIConfigResponse(BaseModel):
 class TelegramConfigUpdate(BaseModel):
     enabled               : Optional[bool] = None
     login_otp_enabled     : Optional[bool] = None
+    login_sso_enabled     : Optional[bool] = None
     notifications_enabled : Optional[bool] = None
     bot_token             : Optional[str]  = Field(None, max_length = 200)
+    oidc_client_id        : Optional[str]  = Field(None, max_length = 100)
+    oidc_client_secret    : Optional[str]  = Field(None, max_length = 255)
     supergroup_chat_id    : Optional[int]  = None
     supergroup_title      : Optional[str]  = Field(None, max_length = 255)
     otp_expire_seconds    : Optional[int]  = Field(None, ge = 60, le = 1800)

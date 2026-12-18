@@ -869,8 +869,11 @@ def update_telegram_config(
         session                 = session
         , actor                 = current_user.username
         , login_otp_enabled     = login_flag
+        , login_sso_enabled     = payload.login_sso_enabled
         , notifications_enabled = payload.notifications_enabled
         , bot_token             = payload.bot_token
+        , oidc_client_id        = payload.oidc_client_id
+        , oidc_client_secret    = payload.oidc_client_secret
         , supergroup_chat_id    = payload.supergroup_chat_id
         , supergroup_title      = payload.supergroup_title
         , otp_expire_seconds    = payload.otp_expire_seconds

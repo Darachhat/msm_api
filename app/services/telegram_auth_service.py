@@ -1,13 +1,19 @@
+import base64
 from datetime import timedelta
+import hashlib
 import html
 import hmac
+import json
 import re
 import secrets
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlencode
 from uuid   import UUID
 
 from fastapi        import HTTPException, status
 import httpx
+import jwt
+from jwt            import PyJWKClient
 from sqlalchemy.orm import Session
 
 from app.core.config                import settings
@@ -22,8 +28,14 @@ from app.schemas.auth_schema        import AccessTokenResponse
 from app.services.auth_service      import AuthService
 from app.services.telegram_messenger import DEFAULT_PRE_TEMPLATE, TelegramMessenger, render_pre_card
 
-TELEGRAM_API_BASE = "https://api.telegram.org"
-OTP_MAX_ATTEMPTS  = 5
+TELEGRAM_API_BASE   = "https://api.telegram.org"
+TELEGRAM_OIDC_ISS   = "https://oauth.telegram.org"
+TELEGRAM_OIDC_AUTH  = f"{TELEGRAM_OIDC_ISS}/auth"
+TELEGRAM_OIDC_TOKEN = f"{TELEGRAM_OIDC_ISS}/token"
+TELEGRAM_OIDC_JWKS  = f"{TELEGRAM_OIDC_ISS}/.well-known/jwks.json"
+OTP_MAX_ATTEMPTS    = 5
+
+_OIDC_JWK_CLIENT = PyJWKClient(TELEGRAM_OIDC_JWKS, cache_keys = True, lifespan = 3600)
 
 
 def normalize_phone(raw: Optional[str]) -> Optional[str]:
@@ -145,13 +157,32 @@ class TelegramAuthService:
             return []
 
     @classmethod
+    def _get_oidc_secret(cls, session: Session) -> Optional[str]:
+        cfg = cls._get_or_create_config(session, create = False)
+        if not cfg or not cfg.oidc_client_secret_enc:
+            return None
+        try:
+            return decrypt_secret(cfg.oidc_client_secret_enc)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _oidc_redirect_uri() -> str:
+        base_url = (settings.APP_BASE_URL or "").rstrip("/")
+        return f"{base_url}/auth/telegram/callback" if base_url else ""
+
+    @classmethod
     def get_public_config(cls, session: Session) -> dict:
-        cfg       = cls._get_or_create_config(session, create = False)
-        has_token = bool(cls._get_bot_token(session))
-        enabled   = bool(cfg and cfg.login_otp_enabled and has_token)
-        username  = (cfg.bot_username or "").strip() if cfg else ""
+        cfg         = cls._get_or_create_config(session, create = False)
+        has_token   = bool(cls._get_bot_token(session))
+        has_oidc    = bool(cfg and (cfg.oidc_client_id or "").strip() and cls._get_oidc_secret(session))
+        otp_enabled = bool(cfg and cfg.login_otp_enabled and has_token)
+        sso_enabled = bool(cfg and cfg.login_sso_enabled and has_oidc)
+        username    = (cfg.bot_username or "").strip() if cfg else ""
         return {
-            "enabled"       : enabled
+            "enabled"       : otp_enabled
+            , "otp_enabled" : otp_enabled
+            , "sso_enabled" : sso_enabled
             , "bot_username": username or None
             , "bot_url"     : f"https://t.me/{username}" if username else None
         }
@@ -160,15 +191,21 @@ class TelegramAuthService:
     def get_admin_config(cls, session: Session) -> dict:
         cfg         = cls._get_or_create_config(session, create = False)
         token       = cls._get_bot_token(session)
+        oidc_secret = cls._get_oidc_secret(session)
         username    = (cfg.bot_username or "").strip() if cfg else ""
         base_url    = (settings.APP_BASE_URL or "").rstrip("/")
         webhook_url = f"{base_url}{settings.API_V1_STR}/auth/telegram/webhook" if base_url else ""
         return {
             "enabled"                  : bool(cfg.login_otp_enabled) if cfg else False
             , "login_otp_enabled"      : bool(cfg.login_otp_enabled) if cfg else False
+            , "login_sso_enabled"      : bool(cfg.login_sso_enabled) if cfg else False
             , "notifications_enabled"  : bool(cfg.notifications_enabled) if cfg else False
             , "configured"             : bool(token)
             , "bot_token_masked"       : mask_secret(token) if token else ""
+            , "oidc_configured"        : bool(cfg and (cfg.oidc_client_id or "").strip() and oidc_secret)
+            , "oidc_client_id"         : (cfg.oidc_client_id or "") if cfg else ""
+            , "oidc_client_secret_masked": mask_secret(oidc_secret) if oidc_secret else ""
+            , "oidc_redirect_uri"      : cls._oidc_redirect_uri()
             , "bot_username"           : username
             , "bot_url"                : f"https://t.me/{username}" if username else ""
             , "supergroup_chat_id"     : cfg.supergroup_chat_id if cfg else None
@@ -186,8 +223,11 @@ class TelegramAuthService:
         , session               : Session
         , actor                 : str
         , login_otp_enabled     : Optional[bool] = None
+        , login_sso_enabled     : Optional[bool] = None
         , notifications_enabled : Optional[bool] = None
         , bot_token             : Optional[str]  = None
+        , oidc_client_id        : Optional[str]  = None
+        , oidc_client_secret    : Optional[str]  = None
         , supergroup_chat_id    : Optional[int]  = None
         , supergroup_title      : Optional[str]  = None
         , otp_expire_seconds    : Optional[int]  = None
@@ -199,8 +239,14 @@ class TelegramAuthService:
 
         if login_otp_enabled is not None:
             cfg.login_otp_enabled = bool(login_otp_enabled)
+        if login_sso_enabled is not None:
+            cfg.login_sso_enabled = bool(login_sso_enabled)
         if notifications_enabled is not None:
             cfg.notifications_enabled = bool(notifications_enabled)
+        if oidc_client_id is not None:
+            cfg.oidc_client_id = oidc_client_id.strip() or None
+        if oidc_client_secret is not None and oidc_client_secret.strip():
+            cfg.oidc_client_secret_enc = encrypt_secret(oidc_client_secret.strip())
         if supergroup_chat_id is not None:
             cfg.supergroup_chat_id = supergroup_chat_id
         if supergroup_title is not None:
@@ -743,6 +789,228 @@ class TelegramAuthService:
                 , "User" : f"{user.full_name_kh or user.full_name} (@{user.username})"
                 , "Phone": mask_phone(norm_phone)
                 , "IP"   : ip_address or "unknown"
+            }
+        )
+        return token_data, raw_refresh
+
+    @classmethod
+    def start_oidc_sso(cls, session: Session) -> Tuple[str, str]:
+        """Generate Telegram OIDC authorization URL + encrypted PKCE/state cookie value."""
+        cfg         = cls._get_or_create_config(session, create = False)
+        client_id   = (cfg.oidc_client_id or "").strip() if cfg else ""
+        oidc_secret = cls._get_oidc_secret(session)
+        if not cfg or not cfg.login_sso_enabled or not client_id or not oidc_secret:
+            raise HTTPException(
+                status_code = status.HTTP_403_FORBIDDEN
+                , detail    = "Telegram SSO login is currently disabled or not configured."
+            )
+
+        redirect_uri = cls._oidc_redirect_uri()
+        if not redirect_uri:
+            raise HTTPException(
+                status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
+                , detail    = "APP_BASE_URL is not configured."
+            )
+
+        state          = secrets.token_urlsafe(24)
+        code_verifier  = secrets.token_urlsafe(48)
+        digest         = hashlib.sha256(code_verifier.encode("ascii")).digest()
+        code_challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+        params = urlencode({
+            "client_id"              : client_id
+            , "redirect_uri"         : redirect_uri
+            , "response_type"        : "code"
+            , "scope"                : "openid profile phone telegram:bot_access"
+            , "state"                : state
+            , "code_challenge"       : code_challenge
+            , "code_challenge_method": "S256"
+        })
+        authorize_url = f"{TELEGRAM_OIDC_AUTH}?{params}"
+        cookie_token  = encrypt_secret(json.dumps({"s": state, "v": code_verifier}))
+        return authorize_url, cookie_token
+
+    @classmethod
+    def complete_oidc_sso(
+        cls
+        , session      : Session
+        , code         : str
+        , state        : str
+        , cookie_token : Optional[str]
+        , is_mobile    : bool          = False
+        , ip_address   : Optional[str] = None
+        , user_agent   : Optional[str] = None
+    ) -> Tuple[AccessTokenResponse, str]:
+        """Exchange Telegram OIDC authorization code, verify RS256 id_token via JWKS, and sign in staff user."""
+        cfg         = cls._get_or_create_config(session, create = False)
+        client_id   = (cfg.oidc_client_id or "").strip() if cfg else ""
+        oidc_secret = cls._get_oidc_secret(session)
+        if not cfg or not cfg.login_sso_enabled or not client_id or not oidc_secret:
+            raise HTTPException(
+                status_code = status.HTTP_403_FORBIDDEN
+                , detail    = "Telegram SSO login is currently disabled."
+            )
+
+        if not cookie_token:
+            raise HTTPException(
+                status_code = status.HTTP_400_BAD_REQUEST
+                , detail    = "SSO session expired. Please try signing in with Telegram again."
+            )
+        try:
+            saved = json.loads(decrypt_secret(cookie_token))
+        except Exception:
+            raise HTTPException(
+                status_code = status.HTTP_400_BAD_REQUEST
+                , detail    = "Invalid SSO session state. Please try again."
+            )
+
+        expected_state = saved.get("s") or ""
+        code_verifier  = saved.get("v") or ""
+        if not expected_state or not state or not hmac.compare_digest(expected_state, state):
+            raise HTTPException(
+                status_code = status.HTTP_400_BAD_REQUEST
+                , detail    = "SSO state mismatch. Please try signing in again."
+            )
+
+        redirect_uri = cls._oidc_redirect_uri()
+        basic_creds  = base64.b64encode(f"{client_id}:{oidc_secret}".encode("utf-8")).decode("ascii")
+        try:
+            with httpx.Client(timeout = 12.0) as client:
+                resp = client.post(
+                    TELEGRAM_OIDC_TOKEN
+                    , headers = {
+                        "Authorization" : f"Basic {basic_creds}"
+                        , "Content-Type": "application/x-www-form-urlencoded"
+                    }
+                    , data = {
+                        "grant_type"     : "authorization_code"
+                        , "code"         : code
+                        , "redirect_uri" : redirect_uri
+                        , "client_id"    : client_id
+                        , "code_verifier": code_verifier
+                    }
+                )
+            token_payload = resp.json()
+        except Exception as exc:
+            logger.error("TelegramAuthService.complete_oidc_sso token exchange failed", f"error: {exc}")
+            raise HTTPException(
+                status_code = status.HTTP_502_BAD_GATEWAY
+                , detail    = "Unable to reach Telegram OAuth server."
+            )
+
+        id_token = token_payload.get("id_token")
+        if resp.status_code >= 400 or not id_token:
+            err_desc = token_payload.get("error_description") or token_payload.get("error") or "Telegram authorization failed."
+            logger.warn("TelegramAuthService.complete_oidc_sso token error", f"detail: {err_desc}")
+            raise HTTPException(status_code = status.HTTP_401_UNAUTHORIZED, detail = err_desc)
+
+        try:
+            signing_key = _OIDC_JWK_CLIENT.get_signing_key_from_jwt(id_token)
+            claims      = jwt.decode(
+                id_token
+                , signing_key.key
+                , algorithms = ["RS256", "ES256"]
+                , audience   = str(client_id)
+                , issuer     = TELEGRAM_OIDC_ISS
+            )
+        except Exception as exc:
+            logger.warn("TelegramAuthService.complete_oidc_sso id_token verify failed", f"error: {exc}")
+            raise HTTPException(
+                status_code = status.HTTP_401_UNAUTHORIZED
+                , detail    = "Failed to verify Telegram ID token."
+            )
+
+        tg_id_raw   = claims.get("id")
+        tg_id       = int(tg_id_raw) if tg_id_raw is not None and str(tg_id_raw).isdigit() else None
+        tg_username = claims.get("preferred_username")
+        raw_phone   = claims.get("phone_number")
+        norm_phone  = normalize_phone(raw_phone) if raw_phone else None
+
+        user = None
+        if tg_id is not None:
+            user = (
+                session.query(USER_MODEL)
+                .filter(
+                    USER_MODEL.telegram_user_id == tg_id
+                    , USER_MODEL.deleted_datetime.is_(None)
+                )
+                .first()
+            )
+        if not user and norm_phone:
+            user = (
+                session.query(USER_MODEL)
+                .filter(
+                    USER_MODEL.phone_number == norm_phone
+                    , USER_MODEL.deleted_datetime.is_(None)
+                )
+                .first()
+            )
+
+        if not user:
+            TelegramMessenger.notify(
+                event_key = "SOC_ALERTS"
+                , title   = "Unregistered Telegram SSO Attempt"
+                , level   = "WARNING"
+                , fields  = {
+                    "Event"     : "TELEGRAM_SSO_UNREGISTERED"
+                    , "Telegram": f"@{tg_username}" if tg_username else str(tg_id or "unknown")
+                    , "Phone"   : mask_phone(norm_phone) if norm_phone else "not shared"
+                    , "IP"      : ip_address or "unknown"
+                }
+            )
+            raise HTTPException(
+                status_code = status.HTTP_404_NOT_FOUND
+                , detail    = (
+                    "No staff account matches your Telegram phone number. "
+                    "Please ask your administrator to add your phone number to your account first."
+                )
+            )
+
+        if not user.is_active or user.status_code != STATUS_CODE_ENUM.ACTIVE.value:
+            raise HTTPException(status_code = status.HTTP_403_FORBIDDEN, detail = "User account is inactive.")
+
+        now = utc_now_naive()
+        if tg_id is not None:
+            session.query(USER_MODEL).filter(
+                USER_MODEL.telegram_user_id == tg_id
+                , USER_MODEL.id != user.id
+            ).update({USER_MODEL.telegram_user_id: None, USER_MODEL.telegram_chat_id: None}, synchronize_session = False)
+            user.telegram_user_id = tg_id
+            if not user.telegram_chat_id:
+                user.telegram_chat_id = tg_id
+        if tg_username:
+            user.telegram_username = tg_username
+        if not user.telegram_linked_at:
+            user.telegram_linked_at = now
+        user.last_login_datetime = now
+
+        AuthService._record_login(
+            session        = session
+            , username     = user.username
+            , login_status = "SUCCESS"
+            , user_id      = user.id
+            , ip_address   = ip_address
+            , user_agent   = user_agent
+            , detail       = "Telegram OIDC SSO login"
+        )
+        token_data, raw_refresh, _ = AuthService._issue_session_tokens(
+            session      = session
+            , user       = user
+            , is_mobile  = is_mobile
+            , ip_address = ip_address
+            , user_agent = user_agent
+        )
+        TelegramMessenger.notify(
+            event_key = "AUTH_AUDIT"
+            , title   = "Telegram SSO Login"
+            , level   = "SUCCESS"
+            , actor   = user.username
+            , fields  = {
+                "Event"     : "TELEGRAM_OIDC_SSO_LOGIN"
+                , "User"    : f"{user.full_name_kh or user.full_name} (@{user.username})"
+                , "Telegram": f"@{tg_username}" if tg_username else str(tg_id or "")
+                , "Phone"   : mask_phone(norm_phone) if norm_phone else "linked"
+                , "IP"      : ip_address or "unknown"
             }
         )
         return token_data, raw_refresh

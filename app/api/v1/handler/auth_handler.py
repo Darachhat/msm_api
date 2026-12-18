@@ -490,3 +490,74 @@ def telegram_webhook(
     , session     : Session       = Depends(getSession)
 ):
     return TelegramAuthService.handle_webhook(session, secret, update)
+
+
+TG_OIDC_COOKIE_NAME = "msm_tg_oidc"
+
+
+class TelegramSsoCallbackBody(BaseModel):
+    code  : str = Field(..., min_length = 4, max_length = 1024)
+    state : str = Field(..., min_length = 8, max_length = 256)
+
+
+@router.get(
+    "/telegram/sso/start"
+    , response_model = IResponseBase[dict]
+    , summary        = "Start Telegram OpenID Connect (OIDC) SSO authorization flow with PKCE"
+)
+def telegram_sso_start(
+    response  : Response
+    , session : Session = Depends(getSession)
+):
+    authorize_url, cookie_token = TelegramAuthService.start_oidc_sso(session)
+    cookie_extra = {"domain": settings.COOKIE_DOMAIN} if settings.COOKIE_DOMAIN else {}
+    response.set_cookie(
+        key        = TG_OIDC_COOKIE_NAME
+        , value    = cookie_token
+        , httponly = True
+        , secure   = settings.COOKIE_SECURE
+        , samesite = "lax"
+        , max_age  = 300
+        , path     = f"{settings.API_V1_STR}/auth/telegram/sso"
+        , **cookie_extra
+    )
+    return IResponseBase(data = {"authorize_url": authorize_url})
+
+
+@router.post(
+    "/telegram/sso/callback"
+    , response_model = IResponseBase[AccessTokenResponse]
+    , summary        = "Complete Telegram OIDC SSO callback and sign in"
+)
+def telegram_sso_callback(
+    payload    : TelegramSsoCallbackBody
+    , request  : Request
+    , response : Response
+    , session  : Session = Depends(getSession)
+):
+    mobile       = is_mobile_client(request)
+    ip_address   = request.client.host if request.client else None
+    user_agent   = request.headers.get("user-agent")
+    cookie_token = request.cookies.get(TG_OIDC_COOKIE_NAME)
+    cookie_extra = {"domain": settings.COOKIE_DOMAIN} if settings.COOKIE_DOMAIN else {}
+    response.delete_cookie(
+        key    = TG_OIDC_COOKIE_NAME
+        , path = f"{settings.API_V1_STR}/auth/telegram/sso"
+        , **cookie_extra
+    )
+    token_data, raw_refresh_token = TelegramAuthService.complete_oidc_sso(
+        session        = session
+        , code         = payload.code
+        , state        = payload.state
+        , cookie_token = cookie_token
+        , is_mobile    = mobile
+        , ip_address   = ip_address
+        , user_agent   = user_agent
+    )
+    if not mobile and token_data.csrf_token:
+        _set_auth_cookies(
+            response        = response
+            , refresh_token = raw_refresh_token
+            , csrf_token    = token_data.csrf_token
+        )
+    return IResponseBase(data = token_data, message = "Login successful")
